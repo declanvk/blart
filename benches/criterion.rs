@@ -13,7 +13,6 @@ criterion_main!(
     tree::dict_get::bench_dict_get_group,
     tree::dict_insert::bench_dict_insert_group,
     tree::entry::bench_entry_group,
-    tree::fuzzy::bench_fuzzy_group,
     tree::generated_get::bench_generated_get_group,
     tree::generated_insert::bench_generated_insert_group,
     tree::iter::bench_iter_group,

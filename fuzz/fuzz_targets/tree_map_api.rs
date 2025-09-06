@@ -1,17 +1,18 @@
 #![no_main]
 #![feature(btree_entry_insert)]
 
+use std::{
+    collections::{hash_map::RandomState, BTreeMap},
+    hash::BuildHasher,
+    mem,
+};
+
 use blart::{
     map::{PrefixEntry, PrefixOccupied},
     visitor::WellFormedChecker,
     TreeMap,
 };
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
-use std::{
-    collections::{hash_map::RandomState, BTreeMap},
-    hash::BuildHasher,
-    mem,
-};
 
 #[derive(Arbitrary, Debug)]
 enum EntryAction {
@@ -66,7 +67,6 @@ enum Action {
     Hash,
     Entry(EntryAction, Box<[u8]>),
     PrefixEntry(PrefixEntryAction, Box<[u8]>),
-    Fuzzy(Box<[u8]>),
     Prefix(Box<[u8]>),
     IntoIter { take_front: usize, take_back: usize },
     Retain(RetainKind),
@@ -256,10 +256,6 @@ libfuzzer_sys::fuzz_target!(|actions: Vec<Action>| {
                     // Remove everything that prefixes or is prefixed except for what we just added
                     (!f.starts_with(&key) && !key.starts_with(f)) || f == &key
                 });
-            },
-            Action::Fuzzy(key) => {
-                let v: Vec<_> = tree.fuzzy(&key, 3).collect();
-                std::hint::black_box(v);
             },
             Action::Prefix(key) => {
                 let v: Vec<_> = tree.prefix(&key).collect();

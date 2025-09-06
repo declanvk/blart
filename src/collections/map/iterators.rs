@@ -7,9 +7,6 @@ pub use prefix::*;
 mod into_iter;
 pub use into_iter::*;
 
-mod fuzzy;
-pub use fuzzy::*;
-
 mod range;
 pub use range::*;
 
