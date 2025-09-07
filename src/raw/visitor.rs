@@ -13,9 +13,10 @@ pub use tree_stats::*;
 pub use well_formed::*;
 
 use super::{
-    ConcreteNodePtr, InnerNode, InnerNode16, InnerNode256, InnerNode4, InnerNode48, LeafNode, Node,
-    NodePtr, OpaqueNodePtr,
+    InnerNode, InnerNode16, InnerNode256, InnerNode4, InnerNode48, LeafNode, Node, NodePtr,
+    OpaqueNodePtr,
 };
+use crate::raw::InnerNodeOp;
 
 /// The `Visitable` trait allows [`Visitor`]s to traverse the structure of the
 /// implementing type and produce some output.
@@ -56,12 +57,35 @@ impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN>
     for OpaqueNodePtr<K, T, PREFIX_LEN>
 {
     fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
-        match self.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner) => inner.visit_with(visitor),
-            ConcreteNodePtr::Node16(inner) => inner.visit_with(visitor),
-            ConcreteNodePtr::Node48(inner) => inner.visit_with(visitor),
-            ConcreteNodePtr::Node256(inner) => inner.visit_with(visitor),
-            ConcreteNodePtr::LeafNode(inner) => inner.visit_with(visitor),
+        #[derive(Debug)]
+        struct Op<'a, V> {
+            visitor: &'a mut V,
+        }
+
+        impl<'a, V, K, T, const PREFIX_LEN: usize> InnerNodeOp<K, T, PREFIX_LEN> for Op<'a, V>
+        where
+            V: Visitor<K, T, PREFIX_LEN>,
+        {
+            type Output = V::Output;
+
+            /// This function will visit the concrete inner node type with the
+            /// given visitor.
+            ///
+            /// # Safety
+            ///
+            /// FIXME(https://github.com/declanvk/blart/issues/34): same cause as below
+            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = T>>(
+                self,
+                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+            ) -> Self::Output {
+                inner_node_ptr.visit_with(self.visitor)
+            }
+        }
+
+        // FIXME(https://github.com/declanvk/blart/issues/34): same cause as below
+        match unsafe { self.map_inner_node(Op { visitor }) } {
+            Ok(output) => output,
+            Err((leaf_node_ptr, op)) => leaf_node_ptr.visit_with(op.visitor),
         }
     }
 }

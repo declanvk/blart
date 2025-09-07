@@ -12,8 +12,8 @@ use crate::{
     allocator::{Allocator, Global},
     map::{NonEmptyTree, DEFAULT_PREFIX_LEN},
     raw::{
-        maximum_unchecked, minimum_unchecked, AttemptOptimisticPrefixMatch, ConcreteNodePtr,
-        InnerNode, LeafNode, NodePtr, OpaqueNodePtr, PrefixMatchBehavior, RawIterator,
+        maximum_unchecked, minimum_unchecked, AttemptOptimisticPrefixMatch, InnerNode, InnerNodeOp,
+        LeafNode, NodePtr, OpaqueNodePtr, PrefixMatchBehavior, RawIterator,
     },
     AsBytes, TreeMap,
 };
@@ -106,6 +106,61 @@ pub(crate) unsafe fn find_terminating_node<K: AsBytes, V, const PREFIX_LEN: usiz
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
 ) -> TerminatingNodeSearchResult<K, V, PREFIX_LEN> {
+    let mut current_node = root;
+    let mut current_depth = 0;
+    let mut prefix_match_behavior = PrefixMatchBehavior::default();
+
+    loop {
+        // SAFETY: Covered by function safety doc.
+        let next_node = match unsafe {
+            current_node.map_inner_node(CheckPrefixLookupChild {
+                key_bytes,
+                current_depth: &mut current_depth,
+                prefix_match_behavior: &mut prefix_match_behavior,
+            })
+        } {
+            Ok(v) => v,
+            Err((leaf_node_ptr, _)) => {
+                // SAFETY: The shared reference is bounded to this block and there are no
+                // concurrent modifications, by the safety conditions of this function.
+                let leaf_node = unsafe { leaf_node_ptr.as_ref() };
+
+                let leaf_key_comparison_to_search_key =
+                    prefix_match_behavior.compare_leaf_key(leaf_node, key_bytes, current_depth);
+
+                return TerminatingNodeSearchResult::Leaf {
+                    leaf_ptr: leaf_node_ptr,
+                    leaf_key_comparison_to_search_key,
+                };
+            },
+        };
+
+        match next_node {
+            ControlFlow::Continue(next_node) => {
+                current_node = next_node;
+            },
+            ControlFlow::Break(reason) => {
+                return TerminatingNodeSearchResult::InnerNode(reason);
+            },
+        }
+    }
+}
+
+/// See [`CheckPrefixLookupChild::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct CheckPrefixLookupChild<'a> {
+    key_bytes: &'a [u8],
+    current_depth: &'a mut usize,
+    prefix_match_behavior: &'a mut PrefixMatchBehavior,
+}
+
+impl<'a, K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for CheckPrefixLookupChild<'a>
+where
+    K: AsBytes,
+{
+    type Output =
+        ControlFlow<InnerNodeSearchResult<K, V, PREFIX_LEN>, OpaqueNodePtr<K, V, PREFIX_LEN>>;
+
     /// This function will search some key bytes at a specific depth in the
     /// given inner node, returning different results depending on if the search
     /// terminated or needs to continue down the trie.
@@ -117,16 +172,16 @@ pub(crate) unsafe fn find_terminating_node<K: AsBytes, V, const PREFIX_LEN: usiz
     ///
     /// Callers must guarantee that there is no concurrent mutation of the given
     /// inner node for the duration of this function.
-    unsafe fn check_prefix_lookup_child<K, V, N, const PREFIX_LEN: usize>(
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
         inner_ptr: NodePtr<PREFIX_LEN, N>,
-        key_bytes: &[u8],
-        current_depth: &mut usize,
-        prefix_match_behavior: &mut PrefixMatchBehavior,
-    ) -> ControlFlow<InnerNodeSearchResult<K, V, PREFIX_LEN>, OpaqueNodePtr<K, V, PREFIX_LEN>>
-    where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
-        K: AsBytes,
-    {
+    ) -> Self::Output {
+        let Self {
+            key_bytes,
+            current_depth,
+            prefix_match_behavior,
+        } = self;
+
         // SAFETY: The lifetime produced from this is bounded to this scope and does not
         // escape. Further, no other code mutates the node referenced, which is further
         // enforced the "no concurrent reads or writes" requirement on the
@@ -183,77 +238,6 @@ pub(crate) unsafe fn find_terminating_node<K: AsBytes, V, const PREFIX_LEN: usiz
                         node_prefix_comparison_to_search_key_segment: Ordering::Equal,
                     }),
                 }
-            },
-        }
-    }
-
-    let mut current_node = root;
-    let mut current_depth = 0;
-    let mut prefix_match_behavior = PrefixMatchBehavior::default();
-
-    loop {
-        let next_node = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety documentation on the
-                // containing function
-                check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_behavior,
-                )
-            },
-            ConcreteNodePtr::Node16(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety documentation on the
-                // containing function
-                check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_behavior,
-                )
-            },
-            ConcreteNodePtr::Node48(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety documentation on the
-                // containing function
-                check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_behavior,
-                )
-            },
-            ConcreteNodePtr::Node256(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety documentation on the
-                // containing function
-                check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_behavior,
-                )
-            },
-            ConcreteNodePtr::LeafNode(leaf_ptr) => {
-                // SAFETY: The shared reference is bounded to this block and there are no
-                // concurrent modifications, by the safety conditions of this function.
-                let leaf_node = unsafe { leaf_ptr.as_ref() };
-
-                let leaf_key_comparison_to_search_key =
-                    prefix_match_behavior.compare_leaf_key(leaf_node, key_bytes, current_depth);
-
-                return TerminatingNodeSearchResult::Leaf {
-                    leaf_ptr,
-                    leaf_key_comparison_to_search_key,
-                };
-            },
-        };
-
-        match next_node {
-            ControlFlow::Continue(next_node) => {
-                current_node = next_node;
-            },
-            ControlFlow::Break(reason) => {
-                return TerminatingNodeSearchResult::InnerNode(reason);
             },
         }
     }
@@ -362,43 +346,20 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                         }
                     },
                     InnerNodeSearchResultReason::MissingChild => {
-                        fn access_closest_child<
-                            const PREFIX_LEN: usize,
-                            N: InnerNode<PREFIX_LEN>,
-                        >(
-                            inner_ptr: NodePtr<PREFIX_LEN, N>,
-                            child_bounds: (Bound<u8>, Bound<u8>),
-                            is_start: bool,
-                        ) -> KeyByteAndChild<N::Key, N::Value, PREFIX_LEN> {
-                            // SAFETY: Covered by function safety doc
-                            let inner = unsafe { inner_ptr.as_ref() };
-                            let mut child_it = inner.range(child_bounds);
-                            if is_start {
-                                child_it.next()
-                            } else {
-                                child_it.next_back()
-                            }
-                        }
-
                         let child_bounds = if is_start {
                             (bound.map(|_| key_bytes[current_depth]), Bound::Unbounded)
                         } else {
                             (Bound::Unbounded, bound.map(|_| key_bytes[current_depth]))
                         };
-                        let possible_next_child = match node_ptr.to_node_ptr() {
-                            ConcreteNodePtr::Node4(inner_ptr) => {
-                                access_closest_child(inner_ptr, child_bounds, is_start)
-                            },
-                            ConcreteNodePtr::Node16(inner_ptr) => {
-                                access_closest_child(inner_ptr, child_bounds, is_start)
-                            },
-                            ConcreteNodePtr::Node48(inner_ptr) => {
-                                access_closest_child(inner_ptr, child_bounds, is_start)
-                            },
-                            ConcreteNodePtr::Node256(inner_ptr) => {
-                                access_closest_child(inner_ptr, child_bounds, is_start)
-                            },
-                            ConcreteNodePtr::LeafNode(_) => unreachable!(
+                        // SAFETY: Covered by function safety doc.
+                        let possible_next_child = match unsafe {
+                            node_ptr.map_inner_node(AccessClosestChild {
+                                child_bounds,
+                                is_start,
+                            })
+                        } {
+                            Ok(v) => v,
+                            Err(_) => unreachable!(
                                 "This branch is unreachable because the \
                                  TerminatingNodeSearchResult had the value InnerNode"
                             ),
@@ -424,6 +385,45 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
             }
         },
     })
+}
+
+/// See [`AccessClosestChild::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct AccessClosestChild {
+    child_bounds: (Bound<u8>, Bound<u8>),
+    is_start: bool,
+}
+
+impl<K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for AccessClosestChild {
+    type Output = KeyByteAndChild<K, V, PREFIX_LEN>;
+
+    /// Return the next nearest child pointer within the given bounds. The
+    /// `is_start` parameter governs whether to choose from the back or front of
+    /// the given range.
+    ///
+    /// Returns `None` if the given key range is empty of child nodes.
+    ///
+    /// # Safety
+    ///
+    /// Callers must guarantee that there is no concurrent mutation of the given
+    /// trie for the duration of this function.
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output {
+        let Self {
+            child_bounds,
+            is_start,
+        } = self;
+        // SAFETY: Covered by function safety doc
+        let inner = unsafe { inner_node_ptr.as_ref() };
+        let mut child_it = inner.range(child_bounds);
+        if is_start {
+            child_it.next()
+        } else {
+            child_it.next_back()
+        }
+    }
 }
 
 macro_rules! implement_range_iter {

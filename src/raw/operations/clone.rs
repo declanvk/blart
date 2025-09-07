@@ -4,9 +4,7 @@ use alloc::vec::Vec;
 
 use crate::{
     allocator::Allocator,
-    raw::{
-        ConcreteInnerNodePtr, ConcreteNodePtr, InnerNode, LeafNode, Node, NodePtr, OpaqueNodePtr,
-    },
+    raw::{InnerNode, InnerNodeOp, LeafNode, Node, NodePtr, OpaqueNodePtr},
     AsBytes,
 };
 
@@ -39,103 +37,175 @@ pub unsafe fn clone_unchecked<
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
 ) -> CloneResult<K, V, PREFIX_LEN> {
-    /// Update the current parent node with the newly cloned child, inserting it
-    /// at the given key byte.
-    ///
-    /// If the parent is finished, meaning it has the expected number of
-    /// children, this function pops that node off the unfinished stack.
-    ///
-    /// This function also updates the "new root node", which is inferred by
-    /// recording the node that is passed when the unfinished stack is empty.
-    ///
-    /// # Safety
-    ///
-    /// This function can only be called while there are no other mutable
-    /// references to the nodes of the cloned (in-progress) trie
-    unsafe fn update_parent<N, K, V, const PREFIX_LEN: usize>(
-        unfinished_nodes_stack: &mut Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>)>,
-        new_root_node: &mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-        key_byte: u8,
-        new_node_ptr: NodePtr<PREFIX_LEN, N>,
-    ) where
-        N: Node<PREFIX_LEN, Key = K, Value = V>,
-    {
-        let Some((expected_num_children, parent)) = unfinished_nodes_stack.last() else {
-            debug_assert!(
-                new_root_node.is_none(),
-                "First cloned node [{new_root_node:?}] is present while unfinished node stack is \
-                 empty",
-            );
-            // We know this is the root node since it has no parent
-            *new_root_node = Some(new_node_ptr.to_opaque());
-            return;
-        };
+    // (expected number of children, Pointer to inner node)
+    let mut unfinished_nodes_stack: Vec<(usize, OpaqueNodePtr<K, V, PREFIX_LEN>)> = Vec::new();
+    // (Key byte of this node, node pointer)
+    let mut dfs_stack: Vec<(u8, OpaqueNodePtr<K, V, PREFIX_LEN>)> = Vec::new();
 
-        let updated_num_children = match parent {
-            ConcreteInnerNodePtr::Node4(inner_ptr) => {
-                // SAFETY: Covered by function safety doc AND the lifetime of this mutable
-                // reference is scoped to this block, and does not escape
-                let inner = unsafe { inner_ptr.as_mut() };
-                inner.write_child(key_byte, new_node_ptr.to_opaque());
-                inner.header().num_children()
-            },
-            ConcreteInnerNodePtr::Node16(inner_ptr) => {
-                // SAFETY: Covered by function safety doc AND the lifetime of this mutable
-                // reference is scoped to this block, and does not escape
-                let inner = unsafe { inner_ptr.as_mut() };
-                inner.write_child(key_byte, new_node_ptr.to_opaque());
-                inner.header().num_children()
-            },
-            ConcreteInnerNodePtr::Node48(inner_ptr) => {
-                // SAFETY: Covered by function safety doc AND the lifetime of this mutable
-                // reference is scoped to this block, and does not escape
-                let inner = unsafe { inner_ptr.as_mut() };
-                inner.write_child(key_byte, new_node_ptr.to_opaque());
-                inner.header().num_children()
-            },
-            ConcreteInnerNodePtr::Node256(inner_ptr) => {
-                // SAFETY: Covered by function safety doc AND the lifetime of this mutable
-                // reference is scoped to this block, and does not escape
-                let inner = unsafe { inner_ptr.as_mut() };
-                inner.write_child(key_byte, new_node_ptr.to_opaque());
-                inner.header().num_children()
-            },
-        };
+    let mut new_root_node: Option<OpaqueNodePtr<K, V, PREFIX_LEN>> = None;
+    let mut first_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
+    let mut previous_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
 
-        debug_assert!(
-            updated_num_children <= *expected_num_children,
-            "should never add more [{updated_num_children}] than the expected number of children \
-             [{expected_num_children}]"
-        );
-        if updated_num_children == *expected_num_children {
-            // This inner node is finished, all the children have been added
-            let _ = unfinished_nodes_stack.pop().expect("last was Some");
+    // We're okay to fabricate a key_byte for the root, since it will never be
+    // inserted into a parent node
+    dfs_stack.push((u8::MAX, root));
+
+    while let Some((key_byte, current_ptr)) = dfs_stack.pop() {
+        // SAFETY: The `clone_unchecked` safety comment covers other mutable references
+        // to the original trie, and we guarantee here there are no mutable references
+        // to nodes in the `unfinished_node_stack`.
+        //
+        //
+        if let Err((leaf_node_ptr, _)) = unsafe {
+            current_ptr.map_inner_node(CloneInnerNode {
+                unfinished_nodes_stack: &mut unfinished_nodes_stack,
+                dfs_stack: &mut dfs_stack,
+                new_root_node: &mut new_root_node,
+                key_byte,
+                alloc,
+            })
+        } {
+            // SAFETY: The `clone_unchecked` safety comment covers other mutable references
+            // to the original trie
+            let leaf = unsafe { leaf_node_ptr.as_ref() };
+
+            let new_leaf = leaf.clone_without_siblings();
+            let new_leaf_ptr = NodePtr::allocate_node_ptr(new_leaf, alloc);
+            if let Some(previous_ptr) = previous_leaf {
+                // SAFETY: The `clone_unchecked` safety comment covers other mutable references
+                // to the original trie
+                unsafe { LeafNode::insert_after(new_leaf_ptr, previous_ptr) };
+            }
+            previous_leaf = Some(new_leaf_ptr);
+            let _ = first_leaf.get_or_insert(new_leaf_ptr);
+
+            // SAFETY: There are no mutable references to any nodes in the
+            // `unfinished_nodes_stack`. Also, the `CloneInnerNode::call` function will only
+            // add inner nodes to the `unfinished_nodes_stack`.
+            unsafe {
+                update_parent(
+                    &mut unfinished_nodes_stack,
+                    &mut new_root_node,
+                    key_byte,
+                    new_leaf_ptr,
+                )
+            };
         }
     }
 
+    assert!(
+        unfinished_nodes_stack.is_empty(),
+        "The list of unfinished nodes must be empty when exiting the loop"
+    );
+
+    CloneResult {
+        root: new_root_node.expect("there should be at least one cloned node"),
+        min_leaf: first_leaf.expect("should visit at least one leaf in a non-empty trie"),
+        max_leaf: previous_leaf.expect("should visit at least one leaf in a non-empty trie"),
+    }
+}
+
+/// Update the current parent node with the newly cloned child, inserting it
+/// at the given key byte.
+///
+/// If the parent is finished, meaning it has the expected number of
+/// children, this function pops that node off the unfinished stack.
+///
+/// This function also updates the "new root node", which is inferred by
+/// recording the node that is passed when the unfinished stack is empty.
+///
+/// # Safety
+///
+/// This function can only be called while there are no other mutable
+/// references to the nodes of the cloned (in-progress) trie.
+///
+/// Additionally, the `unfinished_nodes_stack` must only contain inner nodes, no
+/// leaf nodes.
+unsafe fn update_parent<N, K, V, const PREFIX_LEN: usize>(
+    unfinished_nodes_stack: &mut Vec<(usize, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
+    new_root_node: &mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+    key_byte: u8,
+    new_node_ptr: NodePtr<PREFIX_LEN, N>,
+) where
+    N: Node<PREFIX_LEN, Key = K, Value = V>,
+{
+    let Some((expected_num_children, parent)) = unfinished_nodes_stack.last() else {
+        debug_assert!(
+            new_root_node.is_none(),
+            "First cloned node [{new_root_node:?}] is present while unfinished node stack is empty",
+        );
+        // We know this is the root node since it has no parent
+        *new_root_node = Some(new_node_ptr.to_opaque());
+        return;
+    };
+
+    // SAFETY: Covered by function safety doc AND the lifetime of this mutable
+    // reference is scoped to this block, and does not escape
+    let updated_num_children =
+        match unsafe { parent.inner_node_write_child(key_byte, new_node_ptr.to_opaque()) } {
+            Ok(v) => v,
+            Err(_) => {
+                unreachable!("function preconditions require stack to only contain inner node")
+            },
+        };
+
+    debug_assert!(
+        updated_num_children <= *expected_num_children,
+        "should never add more [{updated_num_children}] than the expected number of children \
+         [{expected_num_children}]"
+    );
+    if updated_num_children == *expected_num_children {
+        // This inner node is finished, all the children have been added
+        let _ = unfinished_nodes_stack.pop().expect("last was Some");
+    }
+}
+
+/// See [`CloneInnerNode::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct CloneInnerNode<'a, K, V, A, const PREFIX_LEN: usize> {
+    unfinished_nodes_stack: &'a mut Vec<(usize, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
+    dfs_stack: &'a mut Vec<(u8, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
+    new_root_node: &'a mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+    key_byte: u8,
+    alloc: &'a A,
+}
+
+impl<'a, K, V, A, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
+    for CloneInnerNode<'a, K, V, A, PREFIX_LEN>
+where
+    A: Allocator,
+{
+    type Output = ();
+
     /// This function starts cloning the inner node, and updates the various
     /// stacks so that the new node will be updated as tree traversal continues.
+    ///
+    /// This function will only append inner nodes to the
+    /// `unfinished_node_stack`.
     ///
     /// # Safety
     ///
     ///  - This function can only be called while there are no mutable
     ///    references to any of the nodes in the trie referenced by `inner_ptr`.
-    ///  - Additionally, there must not be any other mutable references to nodes
-    ///    in the `unfinished_nodes_stack` stack.
-    unsafe fn clone_inner_node<N, K, V, A, const PREFIX_LEN: usize>(
-        unfinished_nodes_stack: &mut Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>)>,
-        dfs_stack: &mut Vec<(u8, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
-        new_root_node: &mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-        key_byte: u8,
-        inner_ptr: NodePtr<PREFIX_LEN, N>,
-        alloc: &A,
-    ) where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
-        ConcreteInnerNodePtr<K, V, PREFIX_LEN>: From<NodePtr<PREFIX_LEN, N>>,
-        A: Allocator,
-    {
+    ///  - There must not be any other mutable references to nodes in the
+    ///    `unfinished_nodes_stack` stack.
+    ///  - More of a post-condition, but the `unfinished_nodes_stack` must only
+    ///    contain inner nodes.
+    #[inline]
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output {
+        let Self {
+            unfinished_nodes_stack,
+            dfs_stack,
+            new_root_node,
+            key_byte,
+            alloc,
+        } = self;
+
         // SAFETY: Covered by function safety comment
-        let inner = unsafe { inner_ptr.as_ref() };
+        let inner = unsafe { inner_node_ptr.as_ref() };
 
         // We add the node children in reverse order so that the first child lands on
         // the top of the stack. That ensures we iterate DFS and visit the nodes
@@ -151,7 +221,9 @@ pub unsafe fn clone_unchecked<
         let new_node_ptr = NodePtr::allocate_node_ptr(new_node, alloc);
 
         // SAFETY: Covered by function safety doc, since there are no other mutable
-        // references to nodes in the `unfinished_nodes_stack` stack.
+        // references to nodes in the `unfinished_nodes_stack` stack. The safety docs
+        // also cover the condition that the `unfinished_nodes_stack` must only contain
+        // inner nodes.
         unsafe {
             update_parent(
                 unfinished_nodes_stack,
@@ -163,118 +235,7 @@ pub unsafe fn clone_unchecked<
 
         // Get the expected number of children from the original header
         let expected_num_children = inner.header().num_children();
-        unfinished_nodes_stack.push((
-            expected_num_children,
-            ConcreteInnerNodePtr::from(new_node_ptr),
-        ));
-    }
-
-    // (expected number of children, Pointer to inner node)
-    let mut unfinished_nodes_stack: Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>)> =
-        Vec::new();
-    // (Key byte of this node, node pointer)
-    let mut dfs_stack: Vec<(u8, OpaqueNodePtr<K, V, PREFIX_LEN>)> = Vec::new();
-
-    let mut new_root_node: Option<OpaqueNodePtr<K, V, PREFIX_LEN>> = None;
-    let mut first_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
-    let mut previous_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
-
-    // We're okay to fabricate a key_byte for the root, since it will never be
-    // inserted into a parent node
-    dfs_stack.push((u8::MAX, root));
-
-    while let Some((key_byte, current_ptr)) = dfs_stack.pop() {
-        match current_ptr.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_ptr) => unsafe {
-                // SAFETY: The `clone_unchecked` safety comment covers other mutable references
-                // to the original trie, and we guarantee here there are no mutable references
-                // to nodes in the `unfinished_node_stack`
-                clone_inner_node(
-                    &mut unfinished_nodes_stack,
-                    &mut dfs_stack,
-                    &mut new_root_node,
-                    key_byte,
-                    inner_ptr,
-                    alloc,
-                );
-            },
-            ConcreteNodePtr::Node16(inner_ptr) => unsafe {
-                // SAFETY: The `clone_unchecked` safety comment covers other mutable references
-                // to the original trie, and we guarantee here there are no mutable references
-                // to nodes in the `unfinished_node_stack`
-                clone_inner_node(
-                    &mut unfinished_nodes_stack,
-                    &mut dfs_stack,
-                    &mut new_root_node,
-                    key_byte,
-                    inner_ptr,
-                    alloc,
-                );
-            },
-            ConcreteNodePtr::Node48(inner_ptr) => unsafe {
-                // SAFETY: The `clone_unchecked` safety comment covers other mutable references
-                // to the original trie, and we guarantee here there are no mutable references
-                // to nodes in the `unfinished_node_stack`
-                clone_inner_node(
-                    &mut unfinished_nodes_stack,
-                    &mut dfs_stack,
-                    &mut new_root_node,
-                    key_byte,
-                    inner_ptr,
-                    alloc,
-                );
-            },
-            ConcreteNodePtr::Node256(inner_ptr) => unsafe {
-                // SAFETY: The `clone_unchecked` safety comment covers other mutable references
-                // to the original trie, and we guarantee here there are no mutable references
-                // to nodes in the `unfinished_node_stack`
-                clone_inner_node(
-                    &mut unfinished_nodes_stack,
-                    &mut dfs_stack,
-                    &mut new_root_node,
-                    key_byte,
-                    inner_ptr,
-                    alloc,
-                );
-            },
-            ConcreteNodePtr::LeafNode(leaf_ptr) => {
-                // SAFETY: The `clone_unchecked` safety comment covers other mutable references
-                // to the original trie
-                let leaf = unsafe { leaf_ptr.as_ref() };
-
-                let new_leaf = leaf.clone_without_siblings();
-                let new_leaf_ptr = NodePtr::allocate_node_ptr(new_leaf, alloc);
-                if let Some(previous_ptr) = previous_leaf {
-                    // SAFETY: The `clone_unchecked` safety comment covers other mutable references
-                    // to the original trie
-                    unsafe { LeafNode::insert_after(new_leaf_ptr, previous_ptr) };
-                }
-                previous_leaf = Some(new_leaf_ptr);
-                let _ = first_leaf.get_or_insert(new_leaf_ptr);
-
-                // SAFETY: There are no mutable references to any nodes in the
-                // `unfinished_nodes_stack`
-                unsafe {
-                    update_parent(
-                        &mut unfinished_nodes_stack,
-                        &mut new_root_node,
-                        key_byte,
-                        new_leaf_ptr,
-                    )
-                };
-            },
-        };
-    }
-
-    assert!(
-        unfinished_nodes_stack.is_empty(),
-        "The list of unfinished nodes must be empty when exiting the loop"
-    );
-
-    CloneResult {
-        root: new_root_node.expect("there should be at least one cloned node"),
-        min_leaf: first_leaf.expect("should visit at least one leaf in a non-empty trie"),
-        max_leaf: previous_leaf.expect("should visit at least one leaf in a non-empty trie"),
+        unfinished_nodes_stack.push((expected_num_children, new_node_ptr.to_opaque()));
     }
 }
 

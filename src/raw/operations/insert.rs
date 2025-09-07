@@ -9,8 +9,8 @@ use core::{
 use crate::{
     allocator::Allocator,
     raw::{
-        deallocate_tree, maximum_unchecked, minimum_unchecked, ConcreteNodePtr, ExplicitMismatch,
-        InnerNode, InnerNode4, LeafNode, NodePtr, OpaqueNodePtr, PrefixMatch, TreePath,
+        deallocate_tree, maximum_unchecked, minimum_unchecked, ExplicitMismatch, InnerNode,
+        InnerNode4, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr, PrefixMatch, TreePath,
         TreePathSearch,
     },
     rust_nightly_apis::{likely, unlikely},
@@ -125,47 +125,6 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for InsertPoint<K, V, PREFIX_LEN>
     }
 }
 
-/// Write a new child node to an inner node at the specified key byte.
-///
-/// # Panics
-/// Panics if the node pointer given is not an inner node.
-///
-/// # Safety
-///
-///  - This function must not be called concurrently with and other read or
-///    modification of the trie.
-unsafe fn parent_write_child<K: AsBytes, V, const PREFIX_LEN: usize>(
-    parent_inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>,
-    key_byte: u8,
-    new_child: OpaqueNodePtr<K, V, PREFIX_LEN>,
-) {
-    fn write_inner_node<K: AsBytes, V, N, const PREFIX_LEN: usize>(
-        parent_inner_node: NodePtr<PREFIX_LEN, N>,
-        key_byte: u8,
-        new_child: OpaqueNodePtr<K, V, PREFIX_LEN>,
-    ) where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
-    {
-        // SAFETY: The lifetime produced from this is bounded to this scope and does not
-        // escape. Further, no other code mutates the node referenced, which is further
-        // enforced the "no concurrent reads or writes" requirement on the
-        // `maximum_unchecked` function.
-        let parent_node = unsafe { parent_inner_node.as_mut() };
-
-        parent_node.write_child(key_byte, new_child);
-    }
-
-    match parent_inner_node.to_node_ptr() {
-        ConcreteNodePtr::Node4(inner_ptr) => write_inner_node(inner_ptr, key_byte, new_child),
-        ConcreteNodePtr::Node16(inner_ptr) => write_inner_node(inner_ptr, key_byte, new_child),
-        ConcreteNodePtr::Node48(inner_ptr) => write_inner_node(inner_ptr, key_byte, new_child),
-        ConcreteNodePtr::Node256(inner_ptr) => write_inner_node(inner_ptr, key_byte, new_child),
-        ConcreteNodePtr::LeafNode(_) => {
-            unreachable!("A leaf pointer cannot be the parent of another node");
-        },
-    }
-}
-
 impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
     /// This function will use [`InsertPoint`] information to insert the given
     /// key-value pair into the trie.
@@ -191,155 +150,6 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
         V: 'a,
         A: Allocator,
     {
-        fn write_new_child_in_existing_node<'a, K, V, A, const PREFIX_LEN: usize>(
-            inner_node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
-            new_leaf_node: LeafNode<K, V, PREFIX_LEN>,
-            key_bytes_used: usize,
-            alloc: &A,
-        ) -> (
-            OpaqueNodePtr<K, V, PREFIX_LEN>,
-            NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-            u8,
-        )
-        where
-            K: AsBytes + 'a,
-            V: 'a,
-            A: Allocator,
-        {
-            fn write_new_child_in_existing_inner_node<'a, K, V, N, A, const PREFIX_LEN: usize>(
-                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
-                new_leaf_node: LeafNode<K, V, PREFIX_LEN>,
-                key_bytes_used: usize,
-                alloc: &A,
-            ) -> (
-                OpaqueNodePtr<K, V, PREFIX_LEN>,
-                NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-                u8,
-            )
-            where
-                N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
-                K: AsBytes + 'a,
-                V: 'a,
-                A: Allocator,
-            {
-                /// This function will:
-                ///   1. Find the nearest (previous or next) sibling leaf for
-                ///      the new leaf pointer
-                ///   2. Use that sibling leaf node to add the new leaf pointer
-                ///      into the linked list of leaves
-                fn insert_new_leaf_in_linked_list<'a, K, V, N, const PREFIX_LEN: usize>(
-                    new_leaf_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-                    inner_node: &mut N,
-                    new_leaf_key_byte: u8,
-                ) where
-                    N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
-                    K: AsBytes + 'a,
-                    V: 'a,
-                {
-                    if let Some((_, next_node)) = inner_node
-                        .range((Bound::Excluded(new_leaf_key_byte), Bound::Unbounded))
-                        .next()
-                    {
-                        // in this branch we're looking for the next larger leaf node, which we'll
-                        // get by iterating over the inner node starting from the excluded new leaf
-                        // key byte. Then we find the minimum leaf of that next node to be the
-                        // `next` sibling
-
-                        // SAFETY: There are no concurrent modifications, the `apply` safety doc
-                        // covers this
-                        let next_leaf = unsafe { minimum_unchecked(next_node) };
-
-                        // SAFETY: There is no concurrent modification of the new leaf node, the
-                        // existing leaf node, or its siblings because of the safety requirements of
-                        // the `apply` function.
-                        unsafe { LeafNode::insert_before(new_leaf_ptr, next_leaf) };
-                    } else if let Some((_, previous_node)) = inner_node
-                        .range((Bound::Unbounded, Bound::Excluded(new_leaf_key_byte)))
-                        .next_back()
-                    {
-                        // in this branch we're looking for the next smaller leaf node, which we'll
-                        // get by iterating over the inner node ending with the excluded new leaf
-                        // key byte. Then we find the maximum leaf of that next node to be the
-                        // `previous` sibling
-
-                        // SAFETY: There are no concurrent modifications, the `apply` safety doc
-                        // covers this
-                        let previous_leaf = unsafe { maximum_unchecked(previous_node) };
-
-                        // SAFETY: There is no concurrent modification of the new leaf node, the
-                        // existing leaf node, or its siblings because of the safety requirements of
-                        // the `apply` function.
-                        unsafe { LeafNode::insert_after(new_leaf_ptr, previous_leaf) };
-                    } else {
-                        unreachable!("the inner node should have at least one other child");
-                    }
-                }
-
-                // SAFETY: The `inner_node` reference lasts only for the duration of this
-                // function, and the node will not be read or written via any other source.
-                let inner_node = unsafe { inner_node_ptr.as_mut() };
-
-                let new_leaf_key_byte = new_leaf_node.key_ref().as_bytes()[key_bytes_used];
-                let new_leaf_ptr = NodePtr::allocate_node_ptr(new_leaf_node, alloc);
-                let new_leaf_ptr_opaque = new_leaf_ptr.to_opaque();
-                if inner_node.is_full() {
-                    // we will create a new node of the next larger type and copy all the
-                    // children over.
-
-                    let mut new_node = inner_node.grow();
-                    new_node.write_child(new_leaf_key_byte, new_leaf_ptr_opaque);
-
-                    insert_new_leaf_in_linked_list(new_leaf_ptr, &mut new_node, new_leaf_key_byte);
-
-                    let new_inner_node = NodePtr::allocate_node_ptr(new_node, alloc).to_opaque();
-
-                    // SAFETY: The `deallocate_node_ptr` function is only called a
-                    // single time.
-                    unsafe {
-                        drop(NodePtr::deallocate_node_ptr(inner_node_ptr, alloc));
-                    };
-
-                    (new_inner_node, new_leaf_ptr, new_leaf_key_byte)
-                } else {
-                    inner_node.write_child(new_leaf_key_byte, new_leaf_ptr_opaque);
-
-                    insert_new_leaf_in_linked_list(new_leaf_ptr, inner_node, new_leaf_key_byte);
-
-                    (inner_node_ptr.to_opaque(), new_leaf_ptr, new_leaf_key_byte)
-                }
-            }
-
-            match inner_node_ptr.to_node_ptr() {
-                ConcreteNodePtr::Node4(inner_ptr) => write_new_child_in_existing_inner_node(
-                    inner_ptr,
-                    new_leaf_node,
-                    key_bytes_used,
-                    alloc,
-                ),
-                ConcreteNodePtr::Node16(inner_ptr) => write_new_child_in_existing_inner_node(
-                    inner_ptr,
-                    new_leaf_node,
-                    key_bytes_used,
-                    alloc,
-                ),
-                ConcreteNodePtr::Node48(inner_ptr) => write_new_child_in_existing_inner_node(
-                    inner_ptr,
-                    new_leaf_node,
-                    key_bytes_used,
-                    alloc,
-                ),
-                ConcreteNodePtr::Node256(inner_ptr) => write_new_child_in_existing_inner_node(
-                    inner_ptr,
-                    new_leaf_node,
-                    key_bytes_used,
-                    alloc,
-                ),
-                ConcreteNodePtr::LeafNode(_) => {
-                    unreachable!("Cannot have insert into existing with leaf node");
-                },
-            }
-        }
-
         let InsertPoint {
             path,
             insert_kind: insert_type,
@@ -464,7 +274,7 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
                 // SAFETY: There is no concurrent modification of the new leaf node, old leaf
                 // node, or its siblings because of the safety requirements of the `apply`
                 // function
-                unsafe { LeafNode::replace(leaf_node_ptr, &mut old_leaf_node, false) };
+                unsafe { LeafNode::replace(leaf_node_ptr, &mut old_leaf_node, true) };
 
                 return InsertResult {
                     leaf_node_ptr,
@@ -547,12 +357,19 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
                     new_leaf_node_key_byte,
                 )
             },
-            InsertKind::IntoExisting { inner_node_ptr } => write_new_child_in_existing_node(
-                inner_node_ptr,
-                LeafNode::with_no_siblings(key, value),
-                key_bytes_used,
-                alloc,
-            ),
+            InsertKind::IntoExisting { inner_node_ptr } => {
+                // SAFETY: Covered by safety doc on function
+                match unsafe {
+                    inner_node_ptr.map_inner_node(WriteNewChildInExistingInnerNode {
+                        new_leaf_node: LeafNode::with_no_siblings(key, value),
+                        key_bytes_used,
+                        alloc,
+                    })
+                } {
+                    Ok(v) => v,
+                    Err(_) => unreachable!("Cannot have insert into existing with leaf node"),
+                }
+            },
         };
 
         match path {
@@ -582,9 +399,13 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
                 // TODO(#14) Change this write back to parent to only happen when a new inner
                 // node is created (MismatchPrefix & SplitLeaf (when it is not an overwrite of
                 // the existing leaf))
-                unsafe {
-                    parent_write_child(parent, child_key_byte, new_inner_node);
-                }
+                //
+                // SAFETY: Covered by safety doc on function
+                if let Err(_) =
+                    unsafe { parent.inner_node_write_child(child_key_byte, new_inner_node) }
+                {
+                    unreachable!("A leaf pointer cannot be the parent of another node");
+                };
 
                 // If there was a parent either:
                 //   1. Root was the parent, in which case it was unchanged
@@ -600,6 +421,139 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
                     marker: PhantomData,
                 }
             },
+        }
+    }
+}
+
+/// See [`WriteNewChildInExistingInnerNode::call`]. (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct WriteNewChildInExistingInnerNode<'a, K, V, A, const PREFIX_LEN: usize> {
+    new_leaf_node: LeafNode<K, V, PREFIX_LEN>,
+    key_bytes_used: usize,
+    alloc: &'a A,
+}
+
+impl<'a, K, V, A, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
+    for WriteNewChildInExistingInnerNode<'a, K, V, A, PREFIX_LEN>
+where
+    K: AsBytes,
+    A: Allocator,
+{
+    type Output = (
+        OpaqueNodePtr<K, V, PREFIX_LEN>,
+        NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+        u8,
+    );
+
+    /// This function will allocate and then insert the given leaf into the
+    /// given inner node.
+    ///
+    /// If the inner node is full, it will allocate the next larger size and
+    /// copy over all the children (including the new leaf) into the new
+    /// (larger) inner node.
+    ///
+    /// This function will also insert the new leaf into the leaf linked list in
+    /// the correct position.
+    ///
+    /// # Safety
+    ///
+    /// This function may not be called concurrently with any access (read or
+    /// write) of the given inner node or of the sibling leaf nodes. This
+    /// function also must not be called concurrently with any mutation of the
+    /// subtree underneath `inner_node_ptr`.
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output {
+        let Self {
+            new_leaf_node,
+            key_bytes_used,
+            alloc,
+        } = self;
+        /// This function will:
+        ///   1. Find the nearest (previous or next) sibling leaf for the new
+        ///      leaf pointer
+        ///   2. Use that sibling leaf node to add the new leaf pointer into the
+        ///      linked list of leaves
+        fn insert_new_leaf_in_linked_list<'a, K, V, N, const PREFIX_LEN: usize>(
+            new_leaf_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+            inner_node: &mut N,
+            new_leaf_key_byte: u8,
+        ) where
+            N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+            K: AsBytes + 'a,
+            V: 'a,
+        {
+            if let Some((_, next_node)) = inner_node
+                .range((Bound::Excluded(new_leaf_key_byte), Bound::Unbounded))
+                .next()
+            {
+                // in this branch we're looking for the next larger leaf node, which we'll
+                // get by iterating over the inner node starting from the excluded new leaf
+                // key byte. Then we find the minimum leaf of that next node to be the
+                // `next` sibling
+
+                // SAFETY: There are no concurrent modifications, the `apply` safety doc
+                // covers this
+                let next_leaf = unsafe { minimum_unchecked(next_node) };
+
+                // SAFETY: There is no concurrent modification of the new leaf node, the
+                // existing leaf node, or its siblings because of the safety requirements of
+                // the `apply` function.
+                unsafe { LeafNode::insert_before(new_leaf_ptr, next_leaf) };
+            } else if let Some((_, previous_node)) = inner_node
+                .range((Bound::Unbounded, Bound::Excluded(new_leaf_key_byte)))
+                .next_back()
+            {
+                // in this branch we're looking for the next smaller leaf node, which we'll
+                // get by iterating over the inner node ending with the excluded new leaf
+                // key byte. Then we find the maximum leaf of that next node to be the
+                // `previous` sibling
+
+                // SAFETY: There are no concurrent modifications, the `apply` safety doc
+                // covers this
+                let previous_leaf = unsafe { maximum_unchecked(previous_node) };
+
+                // SAFETY: There is no concurrent modification of the new leaf node, the
+                // existing leaf node, or its siblings because of the safety requirements of
+                // the `apply` function.
+                unsafe { LeafNode::insert_after(new_leaf_ptr, previous_leaf) };
+            } else {
+                unreachable!("the inner node should have at least one other child");
+            }
+        }
+
+        // SAFETY: The `inner_node` reference lasts only for the duration of this
+        // function, and the node will not be read or written via any other source.
+        let inner_node = unsafe { inner_node_ptr.as_mut() };
+
+        let new_leaf_key_byte = new_leaf_node.key_ref().as_bytes()[key_bytes_used];
+        let new_leaf_ptr = NodePtr::allocate_node_ptr(new_leaf_node, alloc);
+        let new_leaf_ptr_opaque = new_leaf_ptr.to_opaque();
+        if inner_node.is_full() {
+            // we will create a new node of the next larger type and copy all the
+            // children over.
+
+            let mut new_node = inner_node.grow();
+            new_node.write_child(new_leaf_key_byte, new_leaf_ptr_opaque);
+
+            insert_new_leaf_in_linked_list(new_leaf_ptr, &mut new_node, new_leaf_key_byte);
+
+            let new_inner_node = NodePtr::allocate_node_ptr(new_node, alloc).to_opaque();
+
+            // SAFETY: The `deallocate_node_ptr` function is only called a
+            // single time.
+            unsafe {
+                drop(NodePtr::deallocate_node_ptr(inner_node_ptr, alloc));
+            };
+
+            (new_inner_node, new_leaf_ptr, new_leaf_key_byte)
+        } else {
+            inner_node.write_child(new_leaf_key_byte, new_leaf_ptr_opaque);
+
+            insert_new_leaf_in_linked_list(new_leaf_ptr, inner_node, new_leaf_key_byte);
+
+            (inner_node_ptr.to_opaque(), new_leaf_ptr, new_leaf_key_byte)
         }
     }
 }
@@ -799,84 +753,6 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
         V: 'a,
         A: Allocator,
     {
-        fn set_leaf_siblings<K: AsBytes, V, const PREFIX_LEN: usize>(
-            parent_inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>,
-            overwrite_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-        ) {
-            /// Write a new child node to an inner node at the specified key
-            /// byte.
-            fn set_single_leaf_siblings<K: AsBytes, V, const PREFIX_LEN: usize>(
-                parent_inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>,
-                overwrite_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-                previous: bool,
-            ) {
-                match parent_inner_node.to_node_ptr() {
-                    ConcreteNodePtr::Node4(inner_ptr) => {
-                        // Safety: covered by parents parent function doc comment.
-                        let inner_ref = unsafe { inner_ptr.as_ref() };
-                        let next_node = if previous {
-                            inner_ref.min().1
-                        } else {
-                            inner_ref.max().1
-                        };
-                        set_single_leaf_siblings(next_node, overwrite_leaf, previous);
-                    },
-                    ConcreteNodePtr::Node16(inner_ptr) => {
-                        // Safety: covered by parents parent function doc comment.
-                        let inner_ref = unsafe { inner_ptr.as_ref() };
-                        let next_node = if previous {
-                            inner_ref.min().1
-                        } else {
-                            inner_ref.max().1
-                        };
-                        set_single_leaf_siblings(next_node, overwrite_leaf, previous);
-                    },
-                    ConcreteNodePtr::Node48(inner_ptr) => {
-                        // Safety: covered by parents parent function doc comment.
-                        let inner_ref = unsafe { inner_ptr.as_ref() };
-                        let next_node = if previous {
-                            inner_ref.min().1
-                        } else {
-                            inner_ref.max().1
-                        };
-                        set_single_leaf_siblings(next_node, overwrite_leaf, previous);
-                    },
-                    ConcreteNodePtr::Node256(inner_ptr) => {
-                        // Safety: covered by parents parent function doc comment.
-                        let inner_ref = unsafe { inner_ptr.as_ref() };
-                        let next_node = if previous {
-                            inner_ref.min().1
-                        } else {
-                            inner_ref.max().1
-                        };
-                        set_single_leaf_siblings(next_node, overwrite_leaf, previous);
-                    },
-                    ConcreteNodePtr::LeafNode(leaf) => {
-                        if previous {
-                            // Safety: covered by parents parent function doc comment.
-                            let previous_node = unsafe { leaf.as_mut() }.previous;
-                            if let Some(previous_node) = previous_node {
-                                // Safety: covered by parents parent function doc comment.
-                                unsafe { previous_node.as_mut() }.next = Some(overwrite_leaf);
-                            }
-                            // Safety: covered by parents parent function doc comment.
-                            unsafe { overwrite_leaf.as_mut() }.previous = previous_node;
-                        } else {
-                            // Safety: covered by parents parent function doc comment.
-                            let next_node = unsafe { leaf.as_mut() }.next;
-                            if let Some(previous_node) = next_node {
-                                // Safety: covered by parents parent function doc comment.
-                                unsafe { previous_node.as_mut() }.previous = Some(overwrite_leaf);
-                            }
-                            // Safety: covered by parents parent function doc comment.
-                            unsafe { overwrite_leaf.as_mut() }.next = next_node;
-                        }
-                    },
-                }
-            }
-            set_single_leaf_siblings(parent_inner_node, overwrite_leaf, true);
-            set_single_leaf_siblings(parent_inner_node, overwrite_leaf, false);
-        }
         let OverwritePoint {
             path,
             overwrite_point,
@@ -885,13 +761,20 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
         } = self;
         let overwrite_leaf = LeafNode::with_no_siblings(key, value);
 
-        let (overwrite_ptr, leafs_removed) = match overwrite_point.to_node_ptr() {
-            ConcreteNodePtr::LeafNode(leaf_node_ptr) => {
+        // SAFETY: Covered by function safety doc.
+        let (overwrite_ptr, leafs_removed) = match unsafe {
+            overwrite_point.map_inner_node(AllocateOverwriteInnerNode {
+                overwrite_leaf,
+                alloc,
+            })
+        } {
+            Ok(v) => v,
+            Err((leaf_node_ptr, AllocateOverwriteInnerNode { overwrite_leaf, .. })) => {
                 // SAFETY: Covered by safety doc of this function
                 let mut old_leaf_node = unsafe { NodePtr::replace(leaf_node_ptr, overwrite_leaf) };
 
                 // SAFETY: Covered by safety doc of this function
-                unsafe { LeafNode::replace(leaf_node_ptr, &mut old_leaf_node, true) };
+                unsafe { LeafNode::replace(leaf_node_ptr, &mut old_leaf_node, false) };
                 return PrefixInsertResult {
                     insert_result: InsertResult {
                         leaf_node_ptr,
@@ -907,39 +790,8 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
                     leafs_removed: 0,
                 };
             },
-            ConcreteNodePtr::Node4(old_inner) => {
-                let overwrite_ptr = NodePtr::allocate_node_ptr(overwrite_leaf, alloc);
-                set_leaf_siblings(old_inner.to_opaque(), overwrite_ptr);
-                // SAFETY: We never use `old_inner` after this call again.
-                // The rest is covered by the doc comment.
-                let removed = unsafe { deallocate_tree(old_inner.to_opaque(), alloc) };
-                (overwrite_ptr, removed)
-            },
-            ConcreteNodePtr::Node16(old_inner) => {
-                let overwrite_ptr = NodePtr::allocate_node_ptr(overwrite_leaf, alloc);
-                set_leaf_siblings(old_inner.to_opaque(), overwrite_ptr);
-                // SAFETY: We never use `old_inner` after this call again.
-                // The rest is covered by the doc comment.
-                let removed = unsafe { deallocate_tree(old_inner.to_opaque(), alloc) };
-                (overwrite_ptr, removed)
-            },
-            ConcreteNodePtr::Node48(old_inner) => {
-                let overwrite_ptr = NodePtr::allocate_node_ptr(overwrite_leaf, alloc);
-                set_leaf_siblings(old_inner.to_opaque(), overwrite_ptr);
-                // SAFETY: We never use `old_inner` after this call again.
-                // The rest is covered by the doc comment.
-                let removed = unsafe { deallocate_tree(old_inner.to_opaque(), alloc) };
-                (overwrite_ptr, removed)
-            },
-            ConcreteNodePtr::Node256(old_inner) => {
-                let overwrite_ptr = NodePtr::allocate_node_ptr(overwrite_leaf, alloc);
-                set_leaf_siblings(old_inner.to_opaque(), overwrite_ptr);
-                // SAFETY: We never use `old_inner` after this call again.
-                // The rest is covered by the doc comment.
-                let removed = unsafe { deallocate_tree(old_inner.to_opaque(), alloc) };
-                (overwrite_ptr, removed)
-            },
         };
+
         match path {
             TreePath::Root => {
                 // If there was no parent, we overwrote the root leaf.
@@ -963,7 +815,12 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
                 child_key_byte,
                 ..
             } => {
-                unsafe { parent_write_child(parent, child_key_byte, overwrite_ptr.to_opaque()) };
+                // SAFETY: Covered by function safety doc.
+                if let Err(_) = unsafe {
+                    parent.inner_node_write_child(child_key_byte, overwrite_ptr.to_opaque())
+                } {
+                    unreachable!("A leaf pointer cannot be the parent of another node");
+                };
 
                 // If there was a parent we will have written a different pointer to the
                 // `child_key_byte`, but the parent never changed.
@@ -982,54 +839,182 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
     }
 }
 
+/// Given `old_inner_node` as the root of a subtree that will be deleted and
+/// replaced by `overwrite_leaf`, find and update the appropriate sibling leafs
+/// and add the new leaf to the tree's linked list.
+///
+/// # Safety
+///
+/// There must not be any concurrent writes to the subtree rooted at
+/// `old_inner_node` while this function executes. Also, there must not be any
+/// concurrent access (read or write) to `overwrite_leaf` and the sibling leaf
+/// nodes just outside of the `old_inner_node` subtree.
+#[inline]
+unsafe fn set_inner_node_leaf_siblings<K: AsBytes, V, const PREFIX_LEN: usize>(
+    old_inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    overwrite_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+) {
+    assert!(
+        !old_inner_node.is::<LeafNode<K, V, PREFIX_LEN>>(),
+        "This function does not handle overwriting leaf nodes"
+    );
+
+    // SAFETY: Covered by safety doc on function.
+    let min_descendant = unsafe { minimum_unchecked(old_inner_node) };
+    // SAFETY: Covered by safety doc on function.
+    let max_descendant = unsafe { maximum_unchecked(old_inner_node) };
+
+    debug_assert_ne!(
+        min_descendant, max_descendant,
+        "min and max descendants should not be the same if the overwrite node is an inner node \
+         (meaning it would have at least 2 children)."
+    );
+
+    // The descendants found above are still within the sub-tree that will be
+    // deleted by the prefix overwrite. So we need to use their nearest
+    // neighbors outside that subtree to be the new siblings of
+    // `overwrite_leaf`.
+
+    // SAFETY: Covered by safety doc on function. Any mutable references created
+    // will be scoped to this unsafe block and not returned. Also we know that
+    // `min_descendant` and `max_descendant` are guaranteed not to alias because all
+    // inner nodes must have at least 2 children.
+    unsafe {
+        let leaf = overwrite_leaf.as_mut();
+        let min_descendant = min_descendant.as_mut();
+        let max_descendant = max_descendant.as_mut();
+
+        let prev_sibling = min_descendant.previous;
+        let next_sibling = max_descendant.next;
+
+        leaf.previous = prev_sibling;
+        leaf.next = next_sibling;
+
+        // Now we need to update the siblings so they point backwards to the new leaf
+        // node.
+
+        if let Some(prev_sibling_ptr) = prev_sibling {
+            let prev_sibling = prev_sibling_ptr.as_mut();
+            prev_sibling.next = Some(overwrite_leaf);
+        }
+
+        if let Some(next_sibling_ptr) = next_sibling {
+            let next_sibling = next_sibling_ptr.as_mut();
+            next_sibling.previous = Some(overwrite_leaf);
+        }
+    }
+}
+
+/// See [`AllocateOverwriteInnerNode::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct AllocateOverwriteInnerNode<'a, K, V, A, const PREFIX_LEN: usize> {
+    overwrite_leaf: LeafNode<K, V, PREFIX_LEN>,
+    alloc: &'a A,
+}
+
+impl<'a, K, V, A, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
+    for AllocateOverwriteInnerNode<'a, K, V, A, PREFIX_LEN>
+where
+    K: AsBytes,
+    A: Allocator,
+{
+    type Output = (NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>, usize);
+
+    /// This function will allocate a new leaf node to replace the subtree
+    /// rooted at `inner_node_ptr`.
+    ///
+    /// This function also:
+    ///  - replaces the leaves of the subtree with the new leaf in the leaf
+    ///    linked list
+    ///  - deallocates the subtree
+    ///
+    /// # Safety
+    ///
+    ///  - There must not be any concurrent writes to the subtree rooted at
+    ///    `inner_node_ptr` while this function executes.
+    ///  - There must be no concurrent access (read or write) to the leaf nodes
+    ///    just outside of the `inner_node_ptr` subtree.
+    #[inline]
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output {
+        let Self {
+            overwrite_leaf,
+            alloc,
+        } = self;
+        let overwrite_ptr = NodePtr::allocate_node_ptr(overwrite_leaf, alloc);
+        // SAFETY: Covered by function safety doc
+        unsafe { set_inner_node_leaf_siblings(inner_node_ptr.to_opaque(), overwrite_ptr) };
+
+        // SAFETY: We never use `old_inner` after this call again.
+        // The rest is covered by the doc comment.
+        let removed = unsafe { deallocate_tree(inner_node_ptr.to_opaque(), alloc) };
+        (overwrite_ptr, removed)
+    }
+}
+
 type SearchControlFlow<K, V, const PREFIX_LEN: usize> =
     ControlFlow<ExplicitMismatch<K, V, PREFIX_LEN>, Option<OpaqueNodePtr<K, V, PREFIX_LEN>>>;
 
-/// Check that the given inner node's prefix matches the relevant subslice of
-/// the given key.
-///
-/// # Safety
-///  - This function cannot be called concurrently to any writes of the `root`
-///    node or any child node of `root`. This function will arbitrarily read to
-///    any child in the given tree.
-///  - `current_depth` must be less than or equal to `key.len()`
-#[inline]
-unsafe fn test_prefix_identify_insert<K, V, N, const PREFIX_LEN: usize>(
-    inner_ptr: NodePtr<PREFIX_LEN, N>,
-    key: &[u8],
-    current_depth: &mut usize,
-) -> Result<SearchControlFlow<K, V, PREFIX_LEN>, InsertPrefixError>
+/// See [`TestPrefixIdentifyInsert::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct TestPrefixIdentifyInsert<'a, 'b> {
+    key: &'a [u8],
+    current_depth: &'b mut usize,
+}
+
+impl<'a, 'b, K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
+    for TestPrefixIdentifyInsert<'a, 'b>
 where
-    N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
     K: AsBytes,
 {
-    // SAFETY: The lifetime produced from this is bounded to this scope and does not
-    // escape. Further, no other code mutates the node referenced, which is further
-    // enforced the "no concurrent reads or writes" requirement on the
-    // `search_unchecked` function.
-    let inner_node = unsafe { inner_ptr.as_ref() };
-    // SAFETY: Covered by caller safety requirements on `current_depth` and
-    // `key.len()`
-    let match_prefix = unsafe { inner_node.match_full_prefix(key, *current_depth) };
-    match match_prefix {
-        Err(mismatch) => Ok(ControlFlow::Break(mismatch)),
-        Ok(PrefixMatch { matched_bytes }) => {
-            // Since the prefix matched, advance the depth by the size of the prefix
-            *current_depth += matched_bytes;
+    type Output = Result<SearchControlFlow<K, V, PREFIX_LEN>, InsertPrefixError>;
 
-            if likely!(*current_depth < key.len()) {
-                let next_key_fragment = key[*current_depth];
-                Ok(ControlFlow::Continue(
-                    inner_node.lookup_child(next_key_fragment),
-                ))
-            } else {
-                // then the key has insufficient bytes to be unique. It must be
-                // a prefix of an existing key
-                Err(InsertPrefixError {
-                    byte_repr: key.into(),
-                })
-            }
-        },
+    /// Check that the given inner node's prefix matches the relevant subslice
+    /// of the given key.
+    ///
+    /// # Safety
+    ///  - This function cannot be called concurrently to any writes of the
+    ///    `root` node or any child node of `root`. This function will
+    ///    arbitrarily read to any child in the given tree.
+    ///  - `current_depth` must be less than or equal to `key.len()`
+    #[inline]
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output {
+        let Self { key, current_depth } = self;
+
+        // SAFETY: The lifetime produced from this is bounded to this scope and does not
+        // escape. Further, no other code mutates the node referenced, which is further
+        // enforced the "no concurrent reads or writes" requirement on the
+        // `search_unchecked` function.
+        let inner_node = unsafe { inner_node_ptr.as_ref() };
+
+        // SAFETY: Covered by caller safety requirements on `current_depth` and
+        // `key.len()`
+        let match_prefix = unsafe { inner_node.match_full_prefix(key, *current_depth) };
+        match match_prefix {
+            Err(mismatch) => Ok(ControlFlow::Break(mismatch)),
+            Ok(PrefixMatch { matched_bytes }) => {
+                // Since the prefix matched, advance the depth by the size of the prefix
+                *current_depth += matched_bytes;
+
+                if likely!(*current_depth < key.len()) {
+                    let next_key_fragment = key[*current_depth];
+                    Ok(ControlFlow::Continue(
+                        inner_node.lookup_child(next_key_fragment),
+                    ))
+                } else {
+                    // then the key has insufficient bytes to be unique. It must be
+                    // a prefix of an existing key
+                    Err(InsertPrefixError {
+                        byte_repr: key.into(),
+                    })
+                }
+            },
+        }
     }
 }
 
@@ -1037,13 +1022,13 @@ where
 /// starting at the given root node.
 ///
 /// # Safety
-///  - This function cannot be called concurrently to any writes of the `root`
-///    node or any child node of `root`. This function will arbitrarily read to
-///    any child in the given tree.
+///  This function cannot be called concurrently to any writes of the `root`
+///  node or any child node of `root`. This function will arbitrarily read to
+///  any child in the given tree.
 ///
 /// # Errors
-///  - If the given `key` is a prefix of an existing key, this function will
-///    return an error.
+///  If the given `key` is a prefix of an existing key, this function will
+///  return an error.
 pub unsafe fn search_for_insert_point<K, V, const PREFIX_LEN: usize>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
@@ -1062,24 +1047,17 @@ where
         //     loop invariant assertion
         assert!(current_depth <= key_bytes.len());
 
-        let lookup_result = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::Node16(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::Node48(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::Node256(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::LeafNode(leaf_node_ptr) => {
+        // SAFETY: Concurrent access is covered by function safety doc. Restriction on
+        // `current_depth` being less than or equal to `key_bytes.len()` is covered by
+        // assert at top of loop.
+        let lookup_result = match unsafe {
+            current_node.map_inner_node(TestPrefixIdentifyInsert {
+                key: key_bytes,
+                current_depth: &mut current_depth,
+            })
+        } {
+            Ok(v) => v,
+            Err((leaf_node_ptr, _)) => {
                 // SAFETY: function safety comment covers
                 let leaf_node = unsafe { leaf_node_ptr.as_ref() };
 
@@ -1192,13 +1170,13 @@ where
 /// starting at the given root node.
 ///
 /// # Safety
-///  - This function cannot be called concurrently to any writes of the `root`
-///    node or any child node of `root`. This function will arbitrarily read to
-///    any child in the given tree.
+/// This function cannot be called concurrently to any writes of the `root`
+/// node or any child node of `root`. This function will arbitrarily read to
+/// any child in the given tree.
 ///
 /// # Errors
-///  - If the given `key` is a prefix of an existing key, this function will
-///    return an error.
+/// If the given `key` is a prefix of an existing key, this function will
+/// return an error.
 pub unsafe fn search_for_prefix_insert_point<K, V, const PREFIX_LEN: usize>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
@@ -1217,24 +1195,17 @@ where
         //     loop invariant assertion
         assert!(current_depth <= key_bytes.len());
 
-        let lookup_result = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::Node16(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::Node48(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::Node256(inner_ptr) => unsafe {
-                // SAFETY: comment and assert at top of loop
-                test_prefix_identify_insert(inner_ptr, key_bytes, &mut current_depth)
-            },
-            ConcreteNodePtr::LeafNode(leaf_node_ptr) => {
+        // SAFETY: Concurrent access is covered by function safety doc.
+        // Restriction on `current_depth` being less than or equal to
+        // `key_bytes.len()` is covered by assert at top of loop.
+        let lookup_result = match unsafe {
+            current_node.map_inner_node(TestPrefixIdentifyInsert {
+                key: key_bytes,
+                current_depth: &mut current_depth,
+            })
+        } {
+            Ok(v) => v,
+            Err((leaf_node_ptr, _)) => {
                 // SAFETY: function safety comment covers
                 let leaf_node = unsafe { leaf_node_ptr.as_ref() };
 

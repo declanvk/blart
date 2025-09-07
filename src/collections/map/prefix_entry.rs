@@ -1,7 +1,7 @@
 use super::{OccupiedEntry, SubtreeIter, SubtreeIterMut, TreeMap, VacantEntry, DEFAULT_PREFIX_LEN};
 use crate::{
     allocator::{Allocator, Global},
-    raw::{ConcreteNodePtr, DeletePoint, LeafNode, NodePtr, OverwritePoint, PrefixInsertPoint},
+    raw::{DeletePoint, LeafNode, NodePtr, OverwritePoint, PrefixInsertPoint},
     AsBytes,
 };
 
@@ -40,10 +40,9 @@ where
     K: AsBytes,
 {
     fn get_leaf(&self) -> Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> {
-        match self.overwrite_point.overwrite_point.to_node_ptr() {
-            ConcreteNodePtr::LeafNode(leaf) => Some(leaf),
-            _ => None,
-        }
+        self.overwrite_point
+            .overwrite_point
+            .cast::<LeafNode<K, V, PREFIX_LEN>>()
     }
 
     /// Gets a reference to the underlying value if there is only a singular

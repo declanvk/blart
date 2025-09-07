@@ -448,8 +448,6 @@ where
         let original_key_prefix_len = self.current_key_prefix.len();
 
         // update running key prefix with inner node partial prefix
-        // TODO: Fix this, here the we should return the full reconstructed prefix if
-        // prefix len > PREFIX_LEN
         self.current_key_prefix
             .extend(inner_node.read_full_prefix(original_key_prefix_len).0);
 

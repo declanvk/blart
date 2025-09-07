@@ -1,11 +1,11 @@
-use crate::raw::{ConcreteNodePtr, InnerNode, LeafNode, NodePtr, OpaqueNodePtr};
+use crate::raw::{LeafNode, NodePtr, OpaqueNodePtr};
 
 /// Search for the leaf with the minimum key, by lexicographic ordering.
 ///
 /// # Safety
-///  - This function cannot be called concurrently with any mutating operation
-///    on `root` or any child node of `root`. This function will arbitrarily
-///    read to any child in the given tree.
+/// This function cannot be called concurrently with any mutating operation
+/// on `root` or any child node of `root`. This function will arbitrarily
+/// read to any child in the given tree.
 #[inline]
 pub unsafe fn minimum_unchecked<K, V, const PREFIX_LEN: usize>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
@@ -13,24 +13,20 @@ pub unsafe fn minimum_unchecked<K, V, const PREFIX_LEN: usize>(
     let mut current_node = root;
 
     loop {
-        current_node = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_node) => unsafe { inner_node.as_ref().min().1 },
-            ConcreteNodePtr::Node16(inner_node) => unsafe { inner_node.as_ref().min().1 },
-            ConcreteNodePtr::Node48(inner_node) => unsafe { inner_node.as_ref().min().1 },
-            ConcreteNodePtr::Node256(inner_node) => unsafe { inner_node.as_ref().min().1 },
-            ConcreteNodePtr::LeafNode(inner_node) => {
-                return inner_node;
-            },
-        }
+        // SAFETY: Covered by function safety doc
+        current_node = match unsafe { current_node.inner_node_min_child() } {
+            Ok((_, n)) => n,
+            Err(leaf_node_ptr) => return leaf_node_ptr,
+        };
     }
 }
 
 /// Search for the leaf with the maximum key, by lexicographic ordering.
 ///
 /// # Safety
-///  - This function cannot be called concurrently with any mutating operation
-///    on `root` or any child node of `root`. This function will arbitrarily
-///    read to any child in the given tree.
+/// This function cannot be called concurrently with any mutating operation
+/// on `root` or any child node of `root`. This function will arbitrarily
+/// read to any child in the given tree.
 #[inline]
 pub unsafe fn maximum_unchecked<K, V, const PREFIX_LEN: usize>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
@@ -38,15 +34,11 @@ pub unsafe fn maximum_unchecked<K, V, const PREFIX_LEN: usize>(
     let mut current_node = root;
 
     loop {
-        current_node = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_node) => unsafe { inner_node.as_ref().max().1 },
-            ConcreteNodePtr::Node16(inner_node) => unsafe { inner_node.as_ref().max().1 },
-            ConcreteNodePtr::Node48(inner_node) => unsafe { inner_node.as_ref().max().1 },
-            ConcreteNodePtr::Node256(inner_node) => unsafe { inner_node.as_ref().max().1 },
-            ConcreteNodePtr::LeafNode(inner_node) => {
-                return inner_node;
-            },
-        }
+        // SAFETY: Covered by function safety doc
+        current_node = match unsafe { current_node.inner_node_max_child() } {
+            Ok((_, n)) => n,
+            Err(leaf_node_ptr) => return leaf_node_ptr,
+        };
     }
 }
 

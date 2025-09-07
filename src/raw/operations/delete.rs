@@ -1,131 +1,145 @@
-use core::fmt;
+use core::{fmt, marker::PhantomData};
 
 use super::PrefixMatchBehavior;
 use crate::{
     allocator::Allocator,
     raw::{
-        operations::lookup, ConcreteNodePtr, InnerNode, LeafNode, NodePtr, OpaqueNodePtr, TreePath,
+        operations::lookup, InnerNode, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr, TreePath,
         TreePathSearch,
     },
     AsBytes,
 };
 
-/// Remove a child node from the given inner node, return the child node
-/// pointer if it was compressed.
-///
-/// The inner node will be compressed if there was only a single child
-/// remaining after the delete. Compressing the node involves prepending the
-/// inner node key prefix and child key byte to the child's key prefix.
-///
-/// # Safety
-///  - `inner_node_ptr` must be a unique pointer to the node and must not have
-///    any other mutable references.
-///  - There must not be any mutable references to the children of the given
-///    inner node either.
-///  - `alloc` must be the same allocator that was used to allocate the nodes of
-///    the trie.
-unsafe fn remove_child_from_inner_node_and_compress<
-    const PREFIX_LEN: usize,
-    N: InnerNode<PREFIX_LEN>,
-    A: Allocator,
->(
-    inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+/// See [`RemoveChildFromInnerNodeAndCompress::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct RemoveChildFromInnerNodeAndCompress<'a, K, V, A: Allocator, const PREFIX_LEN: usize> {
     key_fragment: u8,
-    #[cfg(debug_assertions)] expected_leaf_node: NodePtr<
-        PREFIX_LEN,
-        LeafNode<N::Key, N::Value, PREFIX_LEN>,
-    >,
-    alloc: &A,
-) -> Option<OpaqueNodePtr<N::Key, N::Value, PREFIX_LEN>> {
-    // SAFETY: The `inner_node` reference is scoped to this function and dropped
-    // before cases where the inner node is deallocated. It is a unique reference,
-    // by the safety requirements of the containing function.
-    let inner_node = unsafe { inner_node_ptr.as_mut() };
-
-    let _removed = inner_node.remove_child(key_fragment);
-
     #[cfg(debug_assertions)]
-    {
-        debug_assert!(
-            _removed.is_some(),
-            "child must be present at [{key_fragment}] in inner node [{inner_node:?}]"
-        );
-        let removed = _removed.unwrap();
-        debug_assert!(
-            removed.is::<LeafNode<N::Key, N::Value, PREFIX_LEN>>(),
-            "child at [{key_fragment}] in inner node [{inner_node:?}] must be a leaf node"
-        );
-        debug_assert_eq!(
-            removed,
-            expected_leaf_node.to_opaque(),
-            "child at [{key_fragment}] in inner node [{inner_node:?}] should be [{:?}]",
-            expected_leaf_node.to_opaque()
-        );
-    }
+    expected_leaf_node: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    alloc: &'a A,
+    _marker: PhantomData<(K, V, [(); PREFIX_LEN])>,
+}
 
-    if inner_node.header().num_children() == 1 {
-        // need to compress node into child
+impl<'a, K, V, A: Allocator, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
+    for RemoveChildFromInnerNodeAndCompress<'a, K, V, A, PREFIX_LEN>
+{
+    type Output = Option<OpaqueNodePtr<K, V, PREFIX_LEN>>;
 
-        // SAFETY: The iterator only lasts until the remaining child is pulled out, then
-        // dropped. The scope does not overlap with any mutating operations on the inner
-        // node.
-        let mut children = inner_node.iter();
-        let (child_key_byte, child_node_ptr) = children.next().expect("expected single child");
-        debug_assert!(
-            children.next().is_none(),
-            "expected only a single child, not more"
-        );
-        drop(children);
+    /// Remove a child node from the given inner node, return the child node
+    /// pointer if it was compressed.
+    ///
+    /// The inner node will be compressed if there was only a single child
+    /// remaining after the delete. Compressing the node involves prepending the
+    /// inner node key prefix and child key byte to the child's key prefix.
+    ///
+    /// # Safety
+    ///  - `inner_node_ptr` must be a unique pointer to the node and must not
+    ///    have any other mutable references.
+    ///  - There must not be any mutable references to the children of the given
+    ///    inner node either.
+    ///  - `alloc` must be the same allocator that was used to allocate the
+    ///    nodes of the trie.
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output {
+        let Self {
+            key_fragment,
+            #[cfg(debug_assertions)]
+            expected_leaf_node,
+            alloc,
+            _marker,
+        } = self;
+        // SAFETY: The `inner_node` reference is scoped to this function and dropped
+        // before cases where the inner node is deallocated. It is a unique reference,
+        // by the safety requirements of the containing function.
+        let inner_node = unsafe { inner_node_ptr.as_mut() };
 
-        // SAFETY: By the safety requirements of the function, there are no other
-        // references to this child node. The reference only lasts for the scope of this
-        // `if` block.
-        if let Some(child_header) = unsafe { child_node_ptr.header_mut() } {
-            // Construct the new prefix, by concatenating the parent header, child_key_byte,
-            // child header.
-            //
-            // Here we can use the fact that the header of both the child and the parent can
-            // hold up to PREFIX_LEN, so if for example the parent header len >=
-            // PREFIX_LEN, the new child header will hold only this bytes since
-            // the size is already greater than the capacity.
-            //
-            // so we can "clear" the child prefix, by setting the len to 0 and repopulate by
-            // pushing the parent header, child_key_byte, child prefix. If the
-            // header if already full we don't copy, just increment the len by
-            // the size.
-            let parent_header = inner_node.header();
-            let parent_prefix = parent_header.read_prefix();
-            let parent_len = parent_header.prefix_len();
+        let _removed = inner_node.remove_child(key_fragment);
 
-            let (old_prefix, old_len, old_capped_len) = child_header.clear_prefix();
-            child_header.push_prefix(parent_prefix, parent_len);
-            child_header.push_prefix(&[child_key_byte], 1);
-            child_header.push_prefix(&old_prefix[..old_capped_len], old_len);
-        }
-        // the else case here is that the child does not have a header, and
-        // is a leaf
-
-        // SAFETY: Since this function requires a unique pointer to the original
-        // `inner_node_ptr`, we know that no other code will deallocate the pointer
-        unsafe {
-            drop(NodePtr::deallocate_node_ptr(inner_node_ptr, alloc));
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(
+                _removed.is_some(),
+                "child must be present at [{key_fragment}] in inner node [{inner_node:?}]"
+            );
+            let removed = _removed.unwrap();
+            debug_assert!(
+                removed.is::<LeafNode<K, V, PREFIX_LEN>>(),
+                "child at [{key_fragment}] in inner node [{inner_node:?}] must be a leaf node"
+            );
+            debug_assert_eq!(
+                removed,
+                expected_leaf_node.to_opaque(),
+                "child at [{key_fragment}] in inner node [{inner_node:?}] should be [{:?}]",
+                expected_leaf_node.to_opaque()
+            );
         }
 
-        Some(child_node_ptr)
-    } else if N::TYPE.should_shrink_inner_node(inner_node.header().num_children()) {
-        let new_inner_node = inner_node.shrink();
+        if inner_node.header().num_children() == 1 {
+            // need to compress node into child
 
-        let new_inner_node_ptr = NodePtr::allocate_node_ptr(new_inner_node, alloc).to_opaque();
+            // SAFETY: The iterator only lasts until the remaining child is pulled out, then
+            // dropped. The scope does not overlap with any mutating operations on the inner
+            // node.
+            let mut children = inner_node.iter();
+            let (child_key_byte, child_node_ptr) = children.next().expect("expected single child");
+            debug_assert!(
+                children.next().is_none(),
+                "expected only a single child, not more"
+            );
+            drop(children);
 
-        // SAFETY: Since this function requires a unique pointer to the original
-        // `inner_node_ptr`, we know that no other code will deallocate the pointer
-        unsafe {
-            drop(NodePtr::deallocate_node_ptr(inner_node_ptr, alloc));
+            // SAFETY: By the safety requirements of the function, there are no other
+            // references to this child node. The reference only lasts for the scope of this
+            // `if` block.
+            if let Some(child_header) = unsafe { child_node_ptr.header_mut() } {
+                // Construct the new prefix, by concatenating the parent header, child_key_byte,
+                // child header.
+                //
+                // Here we can use the fact that the header of both the child and the parent can
+                // hold up to PREFIX_LEN, so if for example the parent header len >=
+                // PREFIX_LEN, the new child header will hold only this bytes since
+                // the size is already greater than the capacity.
+                //
+                // so we can "clear" the child prefix, by setting the len to 0 and repopulate by
+                // pushing the parent header, child_key_byte, child prefix. If the
+                // header if already full we don't copy, just increment the len by
+                // the size.
+                let parent_header = inner_node.header();
+                let parent_prefix = parent_header.read_prefix();
+                let parent_len = parent_header.prefix_len();
+
+                let (old_prefix, old_len, old_capped_len) = child_header.clear_prefix();
+                child_header.push_prefix(parent_prefix, parent_len);
+                child_header.push_prefix(&[child_key_byte], 1);
+                child_header.push_prefix(&old_prefix[..old_capped_len], old_len);
+            }
+            // the else case here is that the child does not have a header, and
+            // is a leaf
+
+            // SAFETY: Since this function requires a unique pointer to the original
+            // `inner_node_ptr`, we know that no other code will deallocate the pointer
+            unsafe {
+                drop(NodePtr::deallocate_node_ptr(inner_node_ptr, alloc));
+            }
+
+            Some(child_node_ptr)
+        } else if N::TYPE.should_shrink_inner_node(inner_node.header().num_children()) {
+            let new_inner_node = inner_node.shrink();
+
+            let new_inner_node_ptr = NodePtr::allocate_node_ptr(new_inner_node, alloc).to_opaque();
+
+            // SAFETY: Since this function requires a unique pointer to the original
+            // `inner_node_ptr`, we know that no other code will deallocate the pointer
+            unsafe {
+                drop(NodePtr::deallocate_node_ptr(inner_node_ptr, alloc));
+            }
+
+            Some(new_inner_node_ptr)
+        } else {
+            None
         }
-
-        Some(new_inner_node_ptr)
-    } else {
-        None
     }
 }
 
@@ -150,86 +164,31 @@ unsafe fn inner_delete_non_root_unchecked<K, V, const PREFIX_LEN: usize, A: Allo
     original_root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
 ) -> DeleteResult<K, V, PREFIX_LEN> {
-    let new_parent_node_ptr = match parent_node_ptr.to_node_ptr() {
-        ConcreteNodePtr::Node4(parent_node_ptr) => unsafe {
-            // SAFETY: Covered by containing function safety doc
-            remove_child_from_inner_node_and_compress(
-                parent_node_ptr,
-                child_key_byte,
-                #[cfg(debug_assertions)]
-                leaf_node_ptr,
-                alloc,
-            )
-        },
-        ConcreteNodePtr::Node16(parent_node_ptr) => unsafe {
-            // SAFETY: Covered by containing function safety doc
-            remove_child_from_inner_node_and_compress(
-                parent_node_ptr,
-                child_key_byte,
-                #[cfg(debug_assertions)]
-                leaf_node_ptr,
-                alloc,
-            )
-        },
-        ConcreteNodePtr::Node48(parent_node_ptr) => unsafe {
-            // SAFETY: Covered by containing function safety doc
-            remove_child_from_inner_node_and_compress(
-                parent_node_ptr,
-                child_key_byte,
-                #[cfg(debug_assertions)]
-                leaf_node_ptr,
-                alloc,
-            )
-        },
-        ConcreteNodePtr::Node256(parent_node_ptr) => unsafe {
-            // SAFETY: Covered by containing function safety doc
-            remove_child_from_inner_node_and_compress(
-                parent_node_ptr,
-                child_key_byte,
-                #[cfg(debug_assertions)]
-                leaf_node_ptr,
-                alloc,
-            )
-        },
-        ConcreteNodePtr::LeafNode(_) => unreachable!("Cannot have delete from leaf node"),
+    // SAFETY: Covered by function safety doc.
+    let new_parent_node_ptr = match unsafe {
+        parent_node_ptr.map_inner_node(RemoveChildFromInnerNodeAndCompress {
+            key_fragment: child_key_byte,
+            #[cfg(debug_assertions)]
+            expected_leaf_node: leaf_node_ptr,
+            alloc,
+            _marker: PhantomData,
+        })
+    } {
+        Ok(v) => v,
+        Err(_) => unreachable!("Cannot have delete from leaf node"),
     };
 
     // If the parent node was changed to something else, we have to write the new
     // value to the grandparent
     if let Some(new_parent_node_ptr) = new_parent_node_ptr {
         if let Some((grandparent_node_ptr, parent_key_byte)) = grandparent_node_ptr {
-            match grandparent_node_ptr.to_node_ptr() {
-                ConcreteNodePtr::Node4(inner_node_ptr) => {
-                    // SAFETY: The scope of the mutable reference is limited to this block, and
-                    // the containing function safety requirements mean that there are no other
-                    // mutable references to the same node.
-                    let inner_node = unsafe { inner_node_ptr.as_mut() };
-                    inner_node.write_child(parent_key_byte, new_parent_node_ptr);
-                },
-                ConcreteNodePtr::Node16(inner_node_ptr) => {
-                    // SAFETY: The scope of the mutable reference is limited to this block, and
-                    // the containing function safety requirements mean that there are no other
-                    // mutable references to the same node.
-                    let inner_node = unsafe { inner_node_ptr.as_mut() };
-                    inner_node.write_child(parent_key_byte, new_parent_node_ptr);
-                },
-                ConcreteNodePtr::Node48(inner_node_ptr) => {
-                    // SAFETY: The scope of the mutable reference is limited to this block, and
-                    // the containing function safety requirements mean that there are no other
-                    // mutable references to the same node.
-                    let inner_node = unsafe { inner_node_ptr.as_mut() };
-                    inner_node.write_child(parent_key_byte, new_parent_node_ptr);
-                },
-                ConcreteNodePtr::Node256(inner_node_ptr) => {
-                    // SAFETY: The scope of the mutable reference is limited to this block, and
-                    // the containing function safety requirements mean that there are no other
-                    // mutable references to the same node.
-                    let inner_node = unsafe { inner_node_ptr.as_mut() };
-                    inner_node.write_child(parent_key_byte, new_parent_node_ptr);
-                },
-                ConcreteNodePtr::LeafNode(_) => {
+            // SAFETY: The function safety doc sorta covers this
+            unsafe {
+                if let Err(_) = grandparent_node_ptr
+                    .inner_node_write_child(parent_key_byte, new_parent_node_ptr)
+                {
                     unreachable!("Cannot modify children of a leaf node")
-                },
+                };
             }
         }
     }
@@ -365,9 +324,9 @@ impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
 /// process, like the parent and possibly grandparent nodes.
 ///
 /// # Safety
-///  - This function cannot be called concurrently with any mutating operation
-///    on `root` or any child node of `root`. This function will arbitrarily
-///    read to any child in the given tree.
+/// This function cannot be called concurrently with any mutating operation
+/// on `root` or any child node of `root`. This function will arbitrarily
+/// read to any child in the given tree.
 pub unsafe fn search_for_delete_point<K, V, const PREFIX_LEN: usize>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
@@ -381,48 +340,17 @@ where
     let mut prefix_match_state = PrefixMatchBehavior::default();
 
     loop {
-        let next_node = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety requirement on the
-                // containing function
-                lookup::check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_state,
-                )
-            },
-            ConcreteNodePtr::Node16(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety requirement on the
-                // containing function
-                lookup::check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_state,
-                )
-            },
-            ConcreteNodePtr::Node48(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety requirement on the
-                // containing function
-                lookup::check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_state,
-                )
-            },
-            ConcreteNodePtr::Node256(inner_ptr) => unsafe {
-                // SAFETY: The safety requirement is covered by the safety requirement on the
-                // containing function
-                lookup::check_prefix_lookup_child(
-                    inner_ptr,
-                    key_bytes,
-                    &mut current_depth,
-                    &mut prefix_match_state,
-                )
-            },
-            ConcreteNodePtr::LeafNode(leaf_node_ptr) => {
+        // SAFETY: No concurrent mutation is covered by function safety doc.
+        let next_node = match unsafe {
+            current_node.map_inner_node(lookup::CheckPrefixLookupChild {
+                key_bytes,
+                current_depth: &mut current_depth,
+                prefix_match_behavior: &mut prefix_match_state,
+                _marker: PhantomData,
+            })
+        } {
+            Ok(next_node) => next_node,
+            Err((leaf_node_ptr, _)) => {
                 // SAFETY: The created reference doesn't escape the block and there are no
                 // concurrent mutable references.
                 let leaf = unsafe { leaf_node_ptr.as_ref() };
@@ -468,14 +396,10 @@ pub unsafe fn find_minimum_to_delete<K, V, const PREFIX_LEN: usize>(
     let mut current_node = root;
 
     loop {
-        // SAFETY: We hold a mutable reference, so creating
-        // a shared reference is safe
-        let (last_key_byte, next_node) = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_node) => unsafe { inner_node.as_ref().min() },
-            ConcreteNodePtr::Node16(inner_node) => unsafe { inner_node.as_ref().min() },
-            ConcreteNodePtr::Node48(inner_node) => unsafe { inner_node.as_ref().min() },
-            ConcreteNodePtr::Node256(inner_node) => unsafe { inner_node.as_ref().min() },
-            ConcreteNodePtr::LeafNode(leaf_node_ptr) => {
+        // SAFETY: We hold a mutable reference, so creating a shared reference is safe
+        let (last_key_byte, next_node) = match unsafe { current_node.inner_node_min_child() } {
+            Ok(v) => v,
+            Err(leaf_node_ptr) => {
                 return DeletePoint {
                     path: path.finish(),
                     leaf_node_ptr,
@@ -505,12 +429,9 @@ pub unsafe fn find_maximum_to_delete<K, V, const PREFIX_LEN: usize>(
     loop {
         // SAFETY: We hold a mutable reference, so creating
         // a shared reference is safe
-        let (last_key_byte, next_node) = match current_node.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_node) => unsafe { inner_node.as_ref().max() },
-            ConcreteNodePtr::Node16(inner_node) => unsafe { inner_node.as_ref().max() },
-            ConcreteNodePtr::Node48(inner_node) => unsafe { inner_node.as_ref().max() },
-            ConcreteNodePtr::Node256(inner_node) => unsafe { inner_node.as_ref().max() },
-            ConcreteNodePtr::LeafNode(leaf_node_ptr) => {
+        let (last_key_byte, next_node) = match unsafe { current_node.inner_node_max_child() } {
+            Ok(v) => v,
+            Err(leaf_node_ptr) => {
                 return DeletePoint {
                     path: path.finish(),
                     leaf_node_ptr,

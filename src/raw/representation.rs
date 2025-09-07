@@ -14,11 +14,12 @@ use core::{
 use crate::{
     allocator::{do_alloc, Allocator},
     tagged_pointer::TaggedPointer,
+    visitor::Visitable,
     AsBytes,
 };
 
 mod header;
-pub(crate) use header::*;
+pub use header::*;
 
 mod inner_node_256;
 pub use inner_node_256::*;
@@ -179,32 +180,6 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
         }
     }
 
-    /// Cast this opaque pointer type an enum that contains a pointer to the
-    /// concrete node type.
-    pub fn to_node_ptr(self) -> ConcreteNodePtr<K, V, PREFIX_LEN> {
-        match self.node_type() {
-            NodeType::Node4 => {
-                ConcreteNodePtr::Node4(NodePtr(
-                    self.0.to_ptr().cast::<InnerNode4<K, V, PREFIX_LEN>>(),
-                ))
-            },
-            NodeType::Node16 => ConcreteNodePtr::Node16(NodePtr(
-                self.0.to_ptr().cast::<InnerNode16<K, V, PREFIX_LEN>>(),
-            )),
-            NodeType::Node48 => ConcreteNodePtr::Node48(NodePtr(
-                self.0.to_ptr().cast::<InnerNode48<K, V, PREFIX_LEN>>(),
-            )),
-            NodeType::Node256 => ConcreteNodePtr::Node256(NodePtr(
-                self.0.to_ptr().cast::<InnerNode256<K, V, PREFIX_LEN>>(),
-            )),
-            NodeType::Leaf => {
-                ConcreteNodePtr::LeafNode(NodePtr(
-                    self.0.to_ptr().cast::<LeafNode<K, V, PREFIX_LEN>>(),
-                ))
-            },
-        }
-    }
-
     /// Retrieve the runtime node type information.
     #[inline]
     pub fn node_type(self) -> NodeType {
@@ -265,130 +240,185 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
     pub(crate) unsafe fn header_ref_unchecked<'h>(self) -> &'h Header<PREFIX_LEN> {
         unsafe { self.0.to_ptr().cast::<Header<PREFIX_LEN>>().as_ref() }
     }
-}
 
-/// An enum that encapsulates pointers to every type of [`Node`]
-pub enum ConcreteNodePtr<K, V, const PREFIX_LEN: usize> {
-    /// Node that references between 2 and 4 children
-    Node4(NodePtr<PREFIX_LEN, InnerNode4<K, V, PREFIX_LEN>>),
-    /// Node that references between 5 and 16 children
-    Node16(NodePtr<PREFIX_LEN, InnerNode16<K, V, PREFIX_LEN>>),
-    /// Node that references between 17 and 49 children
-    Node48(NodePtr<PREFIX_LEN, InnerNode48<K, V, PREFIX_LEN>>),
-    /// Node that references between 49 and 256 children
-    Node256(NodePtr<PREFIX_LEN, InnerNode256<K, V, PREFIX_LEN>>),
-    /// Node that contains a single value
-    LeafNode(NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>),
-}
-
-impl<K, V, const PREFIX_LEN: usize> Copy for ConcreteNodePtr<K, V, PREFIX_LEN> {}
-
-impl<K, V, const PREFIX_LEN: usize> Clone for ConcreteNodePtr<K, V, PREFIX_LEN> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K, V, const PREFIX_LEN: usize> ConcreteNodePtr<K, V, PREFIX_LEN> {
-    /// Convert this node pointer with node type information into an
-    /// [`OpaqueNodePtr`] with the type information stored in the pointer.
-    pub fn to_opaque(self) -> OpaqueNodePtr<K, V, PREFIX_LEN> {
-        match self {
-            ConcreteNodePtr::Node4(node_ptr) => node_ptr.to_opaque(),
-            ConcreteNodePtr::Node16(node_ptr) => node_ptr.to_opaque(),
-            ConcreteNodePtr::Node48(node_ptr) => node_ptr.to_opaque(),
-            ConcreteNodePtr::Node256(node_ptr) => node_ptr.to_opaque(),
-            ConcreteNodePtr::LeafNode(node_ptr) => node_ptr.to_opaque(),
+    /// Apply the given [`InnerNodeOp`] to the specific inner node type
+    /// indicated by the node type from the pointer.
+    ///
+    /// # Safety
+    ///
+    /// The safety invariants must be documented on the concrete implementation
+    /// of the [`InnerNodeOp::call`] function. Any caller of this function must
+    /// pass the safety invariants up until the point where the concrete type is
+    /// known.
+    #[inline]
+    pub unsafe fn map_inner_node<OP: InnerNodeOp<K, V, PREFIX_LEN>>(
+        self,
+        op: OP,
+    ) -> Result<OP::Output, (NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>, OP)> {
+        match self.node_type() {
+            NodeType::Node4 => {
+                let ptr = self.0.to_ptr().cast::<InnerNode4<K, V, PREFIX_LEN>>();
+                // SAFETY: Covered by safety doc on function
+                Ok(unsafe { op.call(NodePtr(ptr)) })
+            },
+            NodeType::Node16 => {
+                let ptr = self.0.to_ptr().cast::<InnerNode16<K, V, PREFIX_LEN>>();
+                // SAFETY: Covered by safety doc on function
+                Ok(unsafe { op.call(NodePtr(ptr)) })
+            },
+            NodeType::Node48 => {
+                let ptr = self.0.to_ptr().cast::<InnerNode48<K, V, PREFIX_LEN>>();
+                // SAFETY: Covered by safety doc on function
+                Ok(unsafe { op.call(NodePtr(ptr)) })
+            },
+            NodeType::Node256 => {
+                let ptr = self.0.to_ptr().cast::<InnerNode256<K, V, PREFIX_LEN>>();
+                // SAFETY: Covered by safety doc on function
+                Ok(unsafe { op.call(NodePtr(ptr)) })
+            },
+            NodeType::Leaf => {
+                let ptr = self.0.to_ptr().cast::<LeafNode<K, V, PREFIX_LEN>>();
+                Err((NodePtr(ptr), op))
+            },
         }
     }
-}
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for ConcreteNodePtr<K, V, PREFIX_LEN> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Node4(arg0) => f.debug_tuple("Node4").field(arg0).finish(),
-            Self::Node16(arg0) => f.debug_tuple("Node16").field(arg0).finish(),
-            Self::Node48(arg0) => f.debug_tuple("Node48").field(arg0).finish(),
-            Self::Node256(arg0) => f.debug_tuple("Node256").field(arg0).finish(),
-            Self::LeafNode(arg0) => f.debug_tuple("LeafNode").field(arg0).finish(),
+    /// Write a new child node to an inner node at the specified key byte and
+    /// returns the new number of children.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the node pointer given is not an inner node.
+    ///
+    /// # Safety
+    ///
+    /// The inner node pointed to by this pointer must not be accessed (read or
+    /// written) for the duration of this function call.
+    #[inline]
+    pub unsafe fn inner_node_write_child(
+        self,
+        child_key_byte: u8,
+        new_child_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    ) -> Result<usize, NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> {
+        #[derive(Debug)]
+        struct Context<K, V, const PREFIX_LEN: usize> {
+            child_key_byte: u8,
+            new_child_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
         }
-    }
-}
 
-macro_rules! concrete_node_ptr_from {
-    ($input:ty, $variant:ident) => {
-        impl<K, V, const PREFIX_LEN: usize> From<$input> for ConcreteNodePtr<K, V, PREFIX_LEN> {
-            fn from(value: $input) -> Self {
-                ConcreteNodePtr::$variant(value)
+        impl<K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for Context<K, V, PREFIX_LEN> {
+            type Output = usize;
+
+            #[inline]
+            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+                self,
+                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+            ) -> Self::Output {
+                let Self {
+                    child_key_byte,
+                    new_child_ptr,
+                } = self;
+                //  In particular, for the duration of this lifetime, the node the pointer
+                // points to must not get accessed (read or written) through any other pointer.
+                //
+                // SAFETY: The scope of the mutable reference is limited to this block, and
+                // the containing function safety requirements mean that there is no concurrent
+                // access (read or write) to the pointed to inner node.
+                let inner_node = unsafe { inner_node_ptr.as_mut() };
+                inner_node.write_child(child_key_byte, new_child_ptr);
+
+                inner_node.header().num_children()
             }
         }
-    };
-}
 
-concrete_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode4<K, V, PREFIX_LEN>>, Node4);
-concrete_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode16<K, V, PREFIX_LEN>>, Node16);
-concrete_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode48<K, V, PREFIX_LEN>>, Node48);
-concrete_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode256<K, V, PREFIX_LEN>>, Node256);
-concrete_node_ptr_from!(NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>, LeafNode);
-
-/// An enum that encapsulates pointers to every type of [`InnerNode`]
-pub enum ConcreteInnerNodePtr<K, V, const PREFIX_LEN: usize> {
-    /// Node that references between 2 and 4 children
-    Node4(NodePtr<PREFIX_LEN, InnerNode4<K, V, PREFIX_LEN>>),
-    /// Node that references between 5 and 16 children
-    Node16(NodePtr<PREFIX_LEN, InnerNode16<K, V, PREFIX_LEN>>),
-    /// Node that references between 17 and 49 children
-    Node48(NodePtr<PREFIX_LEN, InnerNode48<K, V, PREFIX_LEN>>),
-    /// Node that references between 49 and 256 children
-    Node256(NodePtr<PREFIX_LEN, InnerNode256<K, V, PREFIX_LEN>>),
-}
-
-impl<K, V, const PREFIX_LEN: usize> Copy for ConcreteInnerNodePtr<K, V, PREFIX_LEN> {}
-
-impl<K, V, const PREFIX_LEN: usize> Clone for ConcreteInnerNodePtr<K, V, PREFIX_LEN> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for ConcreteInnerNodePtr<K, V, PREFIX_LEN> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Node4(arg0) => f.debug_tuple("Node4").field(arg0).finish(),
-            Self::Node16(arg0) => f.debug_tuple("Node16").field(arg0).finish(),
-            Self::Node48(arg0) => f.debug_tuple("Node48").field(arg0).finish(),
-            Self::Node256(arg0) => f.debug_tuple("Node256").field(arg0).finish(),
+        // SAFETY: Covered by function safety doc
+        unsafe {
+            self.map_inner_node(Context {
+                child_key_byte,
+                new_child_ptr,
+            })
+            .map_err(|p| p.0)
         }
     }
-}
 
-macro_rules! concrete_inner_node_ptr_from {
-    ($input:ty, $variant:ident) => {
-        impl<K, V, const PREFIX_LEN: usize> From<$input>
-            for ConcreteInnerNodePtr<K, V, PREFIX_LEN>
-        {
-            fn from(value: $input) -> Self {
-                Self::$variant(value)
+    /// Return key byte and node pointer of the minimum child within this inner
+    /// node.
+    ///
+    /// If this pointer is not to an inner node, this function returns
+    /// `Err(leaf_ptr)`.
+    ///
+    /// # Safety
+    ///
+    /// This function cannot be called concurrently with any mutating operation
+    /// on `root` or any child node of `root`. This function will arbitrarily
+    /// read to any child in the given tree.
+    #[inline]
+    pub unsafe fn inner_node_min_child(
+        self,
+    ) -> Result<
+        (u8, OpaqueNodePtr<K, V, PREFIX_LEN>),
+        NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    > {
+        #[derive(Debug)]
+        struct Op;
+
+        impl<K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for Op {
+            type Output = (u8, OpaqueNodePtr<K, V, PREFIX_LEN>);
+
+            #[inline]
+            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+                self,
+                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+            ) -> Self::Output {
+                // SAFETY: The reference produced from the `as_ref` function is bounded to the
+                // unsafe block. The safety doc of the outer function (`inner_node_min_child`)
+                // prevents any concurrent mutation of the referenced inner node.
+                unsafe { inner_node_ptr.as_ref().min() }
             }
         }
-    };
-}
 
-concrete_inner_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode4<K, V, PREFIX_LEN>>, Node4);
-concrete_inner_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode16<K, V, PREFIX_LEN>>, Node16);
-concrete_inner_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode48<K, V, PREFIX_LEN>>, Node48);
-concrete_inner_node_ptr_from!(NodePtr<PREFIX_LEN, InnerNode256<K, V, PREFIX_LEN>>, Node256);
+        // SAFETY: Covered by function safety doc
+        unsafe { self.map_inner_node(Op).map_err(|p| p.0) }
+    }
 
-impl<K, V, const PREFIX_LEN: usize> From<ConcreteInnerNodePtr<K, V, PREFIX_LEN>>
-    for ConcreteNodePtr<K, V, PREFIX_LEN>
-{
-    fn from(value: ConcreteInnerNodePtr<K, V, PREFIX_LEN>) -> Self {
-        match value {
-            ConcreteInnerNodePtr::Node4(inner_ptr) => ConcreteNodePtr::Node4(inner_ptr),
-            ConcreteInnerNodePtr::Node16(inner_ptr) => ConcreteNodePtr::Node16(inner_ptr),
-            ConcreteInnerNodePtr::Node48(inner_ptr) => ConcreteNodePtr::Node48(inner_ptr),
-            ConcreteInnerNodePtr::Node256(inner_ptr) => ConcreteNodePtr::Node256(inner_ptr),
+    /// Return key byte and node pointer of the maximum child within this inner
+    /// node.
+    ///
+    /// If this pointer is not to an inner node, this function returns
+    /// `Err(leaf_ptr)`.
+    ///
+    /// # Safety
+    ///
+    /// This function cannot be called concurrently with any mutating operation
+    /// on `root` or any child node of `root`. This function will arbitrarily
+    /// read to any child in the given tree.
+    #[inline]
+    pub unsafe fn inner_node_max_child(
+        self,
+    ) -> Result<
+        (u8, OpaqueNodePtr<K, V, PREFIX_LEN>),
+        NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    > {
+        #[derive(Debug)]
+        struct Op;
+
+        impl<K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for Op {
+            type Output = (u8, OpaqueNodePtr<K, V, PREFIX_LEN>);
+
+            #[inline]
+            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+                self,
+                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+            ) -> Self::Output {
+                // SAFETY: The reference produced from the `as_ref` function is bounded to the
+                // unsafe block. The safety doc of the outer function (`inner_node_max_child`)
+                // prevents any concurrent mutation of the referenced inner node.
+                unsafe { inner_node_ptr.as_ref().max() }
+            }
         }
+
+        // SAFETY: Covered by function safety doc
+        unsafe { self.map_inner_node(Op).map_err(|p| p.0) }
     }
 }
 
@@ -493,11 +523,11 @@ impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> NodePtr<PREFIX_LEN, N> {
     /// Returns a shared reference to the value.
     ///
     /// # Safety
-    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime
-    ///    'a is arbitrarily chosen and does not necessarily reflect the actual
-    ///    lifetime of the data. In particular, for the duration of this
-    ///    lifetime, the memory the pointer points to must not get mutated
-    ///    (except inside UnsafeCell).
+    /// You must enforce Rust’s aliasing rules, since the returned lifetime
+    /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
+    /// lifetime of the data. In particular, for the duration of this
+    /// lifetime, the memory the pointer points to must not get mutated
+    /// (except inside UnsafeCell).
     pub unsafe fn as_ref<'a>(self) -> &'a N {
         // SAFETY: The pointer is properly aligned and points to a initialized instance
         // of N that is dereferenceable. The lifetime safety requirements are passed up
@@ -508,11 +538,11 @@ impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> NodePtr<PREFIX_LEN, N> {
     /// Returns a unique mutable reference to the node.
     ///
     /// # Safety
-    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime
-    ///    'a is arbitrarily chosen and does not necessarily reflect the actual
-    ///    lifetime of the node. In particular, for the duration of this
-    ///    lifetime, the node the pointer points to must not get accessed (read
-    ///    or written) through any other pointer.
+    /// You must enforce Rust’s aliasing rules, since the returned lifetime
+    /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
+    /// lifetime of the node. In particular, for the duration of this
+    /// lifetime, the node the pointer points to must not get accessed (read
+    /// or written) through any other pointer.
     pub unsafe fn as_mut<'a>(mut self) -> &'a mut N {
         // SAFETY: The pointer is properly aligned and points to a initialized instance
         // of N that is dereferenceable. The lifetime safety requirements are passed up
@@ -531,11 +561,11 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// [`LeafNode`].
     ///
     /// # Safety
-    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime
-    ///    'a is arbitrarily chosen and does not necessarily reflect the actual
-    ///    lifetime of the data. In particular, for the duration of this
-    ///    lifetime, the memory the pointer points to must not get mutated
-    ///    (except inside UnsafeCell).
+    /// You must enforce Rust’s aliasing rules, since the returned lifetime
+    /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
+    /// lifetime of the data. In particular, for the duration of this
+    /// lifetime, the memory the pointer points to must not get mutated
+    /// (except inside UnsafeCell).
     pub unsafe fn as_key_value_ref<'a>(self) -> (&'a K, &'a V) {
         // SAFETY: Safety requirements are covered by the containing function.
         let leaf = unsafe { self.as_ref() };
@@ -547,11 +577,11 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// to [`LeafNode`].
     ///
     /// # Safety
-    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime
-    ///    'a is arbitrarily chosen and does not necessarily reflect the actual
-    ///    lifetime of the node. In particular, for the duration of this
-    ///    lifetime, the node the pointer points to must not get accessed (read
-    ///    or written) through any other pointer.
+    /// You must enforce Rust’s aliasing rules, since the returned lifetime
+    /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
+    /// lifetime of the node. In particular, for the duration of this
+    /// lifetime, the node the pointer points to must not get accessed (read
+    /// or written) through any other pointer.
     pub unsafe fn as_key_ref_value_mut<'a>(self) -> (&'a K, &'a mut V) {
         // SAFETY: Safety requirements are covered by the containing function.
         let leaf = unsafe { self.as_mut() };
@@ -564,11 +594,11 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// to [`LeafNode`].
     ///
     /// # Safety
-    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime
-    ///    'a is arbitrarily chosen and does not necessarily reflect the actual
-    ///    lifetime of the data. In particular, for the duration of this
-    ///    lifetime, the memory the pointer points to must not get mutated
-    ///    (except inside UnsafeCell).
+    /// You must enforce Rust’s aliasing rules, since the returned lifetime
+    /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
+    /// lifetime of the data. In particular, for the duration of this
+    /// lifetime, the memory the pointer points to must not get mutated
+    /// (except inside UnsafeCell).
     pub unsafe fn as_key_ref<'a>(self) -> &'a K
     where
         V: 'a,
@@ -583,11 +613,11 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// to [`LeafNode`].
     ///
     /// # Safety
-    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime
-    ///    'a is arbitrarily chosen and does not necessarily reflect the actual
-    ///    lifetime of the data. In particular, for the duration of this
-    ///    lifetime, the memory the pointer points to must not get mutated
-    ///    (except inside UnsafeCell).
+    /// You must enforce Rust’s aliasing rules, since the returned lifetime
+    /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
+    /// lifetime of the data. In particular, for the duration of this
+    /// lifetime, the memory the pointer points to must not get mutated
+    /// (except inside UnsafeCell).
     pub unsafe fn as_value_ref<'a>(self) -> &'a V
     where
         K: 'a,
@@ -603,11 +633,11 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// to [`LeafNode`].
     ///
     /// # Safety
-    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime
-    ///    'a is arbitrarily chosen and does not necessarily reflect the actual
-    ///    lifetime of the node. In particular, for the duration of this
-    ///    lifetime, the node the pointer points to must not get accessed (read
-    ///    or written) through any other pointer.
+    /// You must enforce Rust’s aliasing rules, since the returned lifetime
+    /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
+    /// lifetime of the node. In particular, for the duration of this
+    /// lifetime, the node the pointer points to must not get accessed (read
+    /// or written) through any other pointer.
     pub unsafe fn as_value_mut<'a>(self) -> &'a mut V
     where
         K: 'a,
@@ -768,7 +798,7 @@ pub struct OptimisticMismatch {
 /// All structures that implement this trait must be `repr(C)` and have a
 /// [`Header`] as the first field of the struct.
 pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
-    Node<PREFIX_LEN> + Sized + fmt::Debug
+    Node<PREFIX_LEN> + Sized + fmt::Debug + Visitable<Self::Key, Self::Value, PREFIX_LEN>
 {
     /// The type of the next larger node type.
     type GrownNode: InnerNode<PREFIX_LEN, Key = Self::Key, Value = Self::Value>;
@@ -820,7 +850,7 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
     /// child pointer.
     ///
     /// # Panics
-    ///  - Panics when the node is full.
+    /// Panics when the node is full.
     fn write_child(
         &mut self,
         key_fragment: u8,
@@ -844,8 +874,8 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
     /// prefix information.
     ///
     /// # Panics
-    ///  - Panics if the new, smaller node size does not have enough capacity to
-    ///    hold all the children.
+    /// Panics if the new, smaller node size does not have enough capacity to
+    /// hold all the children.
     fn shrink(&self) -> Self::ShrunkNode;
 
     /// Returns true if this node has no more space to store children.
@@ -1138,12 +1168,20 @@ where
     /// position that `old_leaf` currently occupies, and then remove `old_leaf`
     /// from the linked list.
     ///
+    /// If `bytes_should_match` is true, there will be an extra debug assertion
+    /// to check whether the key bytes of the replacement leaf are the same as
+    /// the key bytes of the existing leaf.
+    ///
     /// # Safety
     ///
     /// This function requires that no other operation is concurrently modifying
     /// or reading the `this_ptr` leaf node and the sibling leaf nodes of the
     /// `old_leaf`.
-    pub unsafe fn replace(this_ptr: NodePtr<PREFIX_LEN, Self>, old_leaf: &mut Self, force: bool) {
+    pub unsafe fn replace(
+        this_ptr: NodePtr<PREFIX_LEN, Self>,
+        old_leaf: &mut Self,
+        bytes_should_match: bool,
+    ) {
         // SAFETY: Covered by safety doc of this function
         let this = unsafe { this_ptr.as_mut() };
 
@@ -1156,7 +1194,7 @@ where
                 this.next.is_none(),
                 "next ptr should be None on insert into linked list"
             );
-            if !force {
+            if bytes_should_match {
                 debug_assert_eq!(
                     this.key.as_bytes(),
                     old_leaf.key.as_bytes(),
@@ -1414,6 +1452,28 @@ impl<K, V, const PREFIX_LEN: usize> TreePathSearch<K, V, PREFIX_LEN> {
             },
         }
     }
+}
+
+/// This trait represents a generic function call operating on an [`InnerNode`].
+///
+/// The operation is expressed as a trait so that it can be generic over all
+/// types of `InnerNode`.
+pub trait InnerNodeOp<K, V, const PREFIX_LEN: usize> {
+    /// The output of the operation.
+    type Output;
+
+    /// Performs the operation.
+    ///
+    /// # Safety
+    ///
+    /// The safety invariants must be documented on the trait implementation.
+    /// Any caller of this method must pass the safety requirements up to a
+    /// point where the concrete (implementing) type of `InnerNodeOp` is known
+    /// to correctly discharge the safety invariants.
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output;
 }
 
 #[cfg(test)]

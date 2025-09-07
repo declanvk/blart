@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::{
     allocator::Allocator,
-    raw::{ConcreteNodePtr, InnerNode, LeafNode, NodePtr, OpaqueNodePtr, RawIterator},
+    raw::{InnerNode, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr, RawIterator},
 };
 
 /// Deallocate all the leaf nodes in the linked list starting that are within
@@ -41,6 +41,7 @@ pub unsafe fn deallocate_tree_non_leaves<K, V, const PREFIX_LEN: usize, A: Alloc
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
 ) {
+    #[inline]
     fn not_leaf<K, V, const PREFIX_LEN: usize>(node: &OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool {
         !node.is::<LeafNode<K, V, PREFIX_LEN>>()
     }
@@ -54,26 +55,15 @@ pub unsafe fn deallocate_tree_non_leaves<K, V, const PREFIX_LEN: usize, A: Alloc
     stack.push(root);
 
     while let Some(next_node_ptr) = stack.pop() {
-        match next_node_ptr.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, not_leaf, alloc)
-            },
-            ConcreteNodePtr::Node16(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, not_leaf, alloc)
-            },
-            ConcreteNodePtr::Node48(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, not_leaf, alloc)
-            },
-            ConcreteNodePtr::Node256(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, not_leaf, alloc)
-            },
-            ConcreteNodePtr::LeafNode(_) => {
-                unreachable!("should never encounter a leaf node")
-            },
+        // SAFETY: Covered by function safety doc
+        if let Err(_) = unsafe {
+            next_node_ptr.map_inner_node(DeallocateInnerNode {
+                stack: &mut stack,
+                filter_children: not_leaf,
+                alloc,
+            })
+        } {
+            unreachable!("should never encounter a leaf node")
         }
     }
 }
@@ -81,7 +71,7 @@ pub unsafe fn deallocate_tree_non_leaves<K, V, const PREFIX_LEN: usize, A: Alloc
 /// Deallocate the given node and all children of the given node.
 ///
 /// This will also deallocate the leaf nodes with their value type data.
-/// This function returns the amount of leaf nodes deallocated.
+/// This function returns the number of leaf nodes deallocated.
 ///
 /// # Safety
 ///  - This function must only be called once for this root node and all
@@ -94,6 +84,7 @@ pub unsafe fn deallocate_tree<K, V, const PREFIX_LEN: usize, A: Allocator>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
 ) -> usize {
+    #[inline]
     fn accept_all<K, V, const PREFIX_LEN: usize>(_: &OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool {
         true
     }
@@ -104,66 +95,73 @@ pub unsafe fn deallocate_tree<K, V, const PREFIX_LEN: usize, A: Allocator>(
     stack.push(root);
 
     while let Some(next_node_ptr) = stack.pop() {
-        match next_node_ptr.to_node_ptr() {
-            ConcreteNodePtr::Node4(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, accept_all, alloc)
-            },
-            ConcreteNodePtr::Node16(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, accept_all, alloc)
-            },
-            ConcreteNodePtr::Node48(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, accept_all, alloc)
-            },
-            ConcreteNodePtr::Node256(inner_ptr) => unsafe {
-                // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, accept_all, alloc)
-            },
-            ConcreteNodePtr::LeafNode(inner) => {
-                // SAFETY: The single call per node requirement is enforced by the safety
-                // requirements on this function.
-                drop(unsafe { NodePtr::deallocate_node_ptr(inner, alloc) });
-                count += 1;
-            },
+        // SAFETY: Covered by function safety doc
+        if let Err((leaf_node_ptr, _)) = unsafe {
+            next_node_ptr.map_inner_node(DeallocateInnerNode {
+                stack: &mut stack,
+                filter_children: accept_all,
+                alloc,
+            })
+        } {
+            // SAFETY: The single call per node requirement is enforced by the safety
+            // requirements on this function.
+            drop(unsafe { NodePtr::deallocate_node_ptr(leaf_node_ptr, alloc) });
+            count += 1;
         }
     }
     count
 }
 
-/// This function will read an [`InnerNode`] and place all children that
-/// satisfy the `filter_children` predicate on the `stack`. Then it will
-/// deallocate the given [`InnerNode`].
-///
-/// # Safety
-///  - This function must only be called once for this inner node
-///  - This function cannot be called concurrently with any read of modification
-///    of the trie.
-unsafe fn deallocate_inner_node<K, V, N, A: Allocator, const PREFIX_LEN: usize>(
-    stack: &mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-    inner_ptr: NodePtr<PREFIX_LEN, N>,
-    filter_children: for<'a> fn(&'a OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool,
-    alloc: &A,
-) where
-    N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+/// See [`DeallocateInnerNode::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
+#[derive(Debug)]
+struct DeallocateInnerNode<'a, K, V, A, const PREFIX_LEN: usize> {
+    stack: &'a mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+    filter_children: for<'b> fn(&'b OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool,
+    alloc: &'a A,
+}
+
+impl<'a, K, V, A, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
+    for DeallocateInnerNode<'a, K, V, A, PREFIX_LEN>
+where
+    A: Allocator,
 {
-    {
-        // SAFETY: The scope of this reference is bounded and we enforce that no
-        // mutation of the reference memory takes place within the lifetime. The
-        // deallocation of the node happens outside of this block, after the lifetime
-        // ends.
-        let inner_node = unsafe { inner_ptr.as_ref() };
+    type Output = ();
 
-        // SAFETY: This iterator only lives for this block, a subset of the shared
-        // lifetime of the `inner_node` variable. By the safety requirements of the
-        // `deallocate_inner_node` function, no other mutation of this node can happen
-        // while this iterator is live.
-        let iter = inner_node.iter();
-        stack.extend(iter.map(|(_, child)| child).filter(filter_children));
+    /// This function will read an [`InnerNode`] and place all children that
+    /// satisfy the `filter_children` predicate on the `stack`. Then it will
+    /// deallocate the given [`InnerNode`].
+    ///
+    /// # Safety
+    ///  - This function must only be called once for this inner node
+    ///  - This function cannot be called concurrently with any read of
+    ///    modification of the trie.
+    #[inline]
+    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+        self,
+        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+    ) -> Self::Output {
+        let Self {
+            stack,
+            filter_children,
+            alloc,
+        } = self;
+        {
+            // SAFETY: The scope of this reference is bounded and we enforce that no
+            // mutation of the reference memory takes place within the lifetime. The
+            // deallocation of the node happens outside of this block, after the lifetime
+            // ends.
+            let inner_node = unsafe { inner_node_ptr.as_ref() };
+
+            // SAFETY: This iterator only lives for this block, a subset of the shared
+            // lifetime of the `inner_node` variable. By the safety requirements of the
+            // `deallocate_inner_node` function, no other mutation of this node can happen
+            // while this iterator is live.
+            let iter = inner_node.iter();
+            stack.extend(iter.map(|(_, child)| child).filter(filter_children));
+        }
+
+        // SAFETY: The single call per node requirement is enforced by the safety
+        // requirements on this function.
+        drop(unsafe { NodePtr::deallocate_node_ptr(inner_node_ptr, alloc) });
     }
-
-    // SAFETY: The single call per node requirement is enforced by the safety
-    // requirements on this function.
-    drop(unsafe { NodePtr::deallocate_node_ptr(inner_ptr, alloc) });
 }

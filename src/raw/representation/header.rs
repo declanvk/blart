@@ -26,11 +26,30 @@ pub struct Header<const PREFIX_LEN: usize> {
 }
 
 impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
+    /// Create a new header with the given prefix and prefix length.
+    ///
+    /// If `actual_prefix_len` is less than or equal to the constant
+    /// `PREFIX_LEN`, that implies that `actual_prefix_len` must be equal to
+    /// `prefix.len()`. `actual_prefix_len` must be greater than or equal to
+    /// `prefix.len()`.
+    ///
+    /// The header store only `PREFIX_LEN` bytes from `prefix`, so we can
+    /// represent a prefix longer than `PREFIX_LEN` by passing a larger
+    /// `actual_prefix_len`.
+    ///
+    /// `actual_prefix_len` must be less than `u32::MAX`, meaning that keys in
+    /// the trie can be at max 4GBish in length.
     #[inline]
-    pub fn new(prefix: &[u8], prefix_len: usize) -> Self {
+    pub fn new(prefix: &[u8], actual_prefix_len: usize) -> Self {
+        //  `prefix_len` less than or equal to `PREFIX_LEN` implies that `prefix_len` is
+        // equal to `prefix.len()`.
+        assert!(!(actual_prefix_len <= PREFIX_LEN) || actual_prefix_len == prefix.len());
+
         let mut header = Self {
             num_children: 0,
-            prefix_len: prefix_len as u32,
+            prefix_len: actual_prefix_len
+                .try_into()
+                .expect("key length must be less than u32::MAX"),
             prefix: [0; PREFIX_LEN],
         };
         let len = prefix.len().min(PREFIX_LEN);
@@ -182,6 +201,12 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
         self.prefix[..len.min(PREFIX_LEN)].copy_from_slice(leaf_key)
     }
 
+    /// Read the full prefix of this header/the given node.
+    ///
+    /// The given node must be the containing node for the current header. If
+    /// the prefix length is larger than `PREFIX_LEN` then this function will
+    /// read from a descendant leaf node of the given node in order to recover
+    /// the actual segment of the key bytes.
     #[inline]
     pub fn inner_read_full_prefix<'a, N: InnerNode<PREFIX_LEN>>(
         &'a self,
@@ -191,6 +216,12 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
     where
         N::Key: AsBytes,
     {
+        debug_assert_eq!(
+            (self as *const _),
+            (node.header() as *const _),
+            "The given node must be the containing node for this header"
+        );
+
         let len = self.prefix_len();
         if likely!(len <= PREFIX_LEN) {
             (self.read_prefix(), None)
