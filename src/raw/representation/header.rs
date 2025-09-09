@@ -3,7 +3,7 @@
 use core::fmt::Debug;
 
 use crate::{
-    raw::{minimum_unchecked, InnerNode, LeafNode, NodePtr},
+    raw::{minimum_unchecked, InnerNode, LeafNode, NodePtr, Shape},
     rust_nightly_apis::likely,
     AsBytes,
 };
@@ -169,12 +169,14 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
     /// This function must not be called concurrently with any other read or
     /// modification of the given leaf or header.
     #[inline]
-    pub unsafe fn ltrim_by_with_leaf<K: AsBytes, V>(
+    pub unsafe fn ltrim_by_with_leaf<SHAPE: Shape, V>(
         &mut self,
         len: usize,
         depth: usize,
-        leaf_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-    ) {
+        leaf_ptr: NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
+    ) where
+        SHAPE::Key: AsBytes,
+    {
         self.prefix_len -= len as u32;
 
         // SAFETY: Since have a mutable reference
@@ -208,13 +210,14 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
     /// read from a descendant leaf node of the given node in order to recover
     /// the actual segment of the key bytes.
     #[inline]
-    pub fn inner_read_full_prefix<'a, N: InnerNode<PREFIX_LEN>>(
+    pub fn inner_read_full_prefix<'a, SHAPE: Shape, N: InnerNode<SHAPE, PREFIX_LEN>>(
         &'a self,
         node: &'a N,
         current_depth: usize,
-    ) -> NodePrefix<'a, N::Key, N::Value, PREFIX_LEN>
+    ) -> NodePrefix<'a, SHAPE, PREFIX_LEN>
     where
-        N::Key: AsBytes,
+        SHAPE: 'a,
+        SHAPE::Key: AsBytes,
     {
         debug_assert_eq!(
             (self as *const _),
@@ -264,9 +267,9 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
 ///
 /// The second value is the tuple will be `Some(_)` if the value was fetched
 /// from a leaf node.
-pub type NodePrefix<'a, K, V, const PREFIX_LEN: usize> = (
+pub type NodePrefix<'a, SHAPE: Shape, const PREFIX_LEN: usize> = (
     &'a [u8],
-    Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>>,
+    Option<NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>>,
 );
 
 impl<const PREFIX_LEN: usize> Debug for Header<PREFIX_LEN> {

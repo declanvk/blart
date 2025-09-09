@@ -16,18 +16,18 @@ use super::{
     InnerNode, InnerNode16, InnerNode256, InnerNode4, InnerNode48, LeafNode, Node, NodePtr,
     OpaqueNodePtr,
 };
-use crate::raw::InnerNodeOp;
+use crate::raw::{InnerNodeOp, Shape};
 
 /// The `Visitable` trait allows [`Visitor`]s to traverse the structure of the
 /// implementing type and produce some output.
-pub trait Visitable<K, T, const PREFIX_LEN: usize> {
+pub trait Visitable<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// This function provides the default traversal behavior for the
     /// implementing type.
     ///
     /// The implementation should call `visit_with(visitor)` for all relevant
     /// sub-fields of the type. If there are no relevant sub-fields, it should
     /// just produce the default output.
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output;
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output;
 
     /// This function will traverse the implementing type and execute any
     /// specific logic from the given [`Visitor`].
@@ -37,10 +37,10 @@ pub trait Visitable<K, T, const PREFIX_LEN: usize> {
     /// for [`InnerNode4`] looks like:
     ///
     /// ```rust,compile_fail
-    /// impl<K, T> Visitable<K, T, PREFIX_LEN> for InnerNode4<K, T> {
+    /// impl<SHAPE: Shape> Visitable<SHAPE, PREFIX_LEN> for InnerNode4<SHAPE> {
     ///     ...
     ///
-    ///     fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    ///     fn visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
     ///         visitor.visit_node4(self)
     ///     }
     /// }
@@ -48,23 +48,23 @@ pub trait Visitable<K, T, const PREFIX_LEN: usize> {
     ///
     /// The call to `visitor.visit_node4(self)` allows the visitor to execute
     /// specific handling logic.
-    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         self.super_visit_with(visitor)
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN>
-    for OpaqueNodePtr<K, T, PREFIX_LEN>
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitable<SHAPE, PREFIX_LEN>
+    for OpaqueNodePtr<SHAPE, PREFIX_LEN>
 {
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         #[derive(Debug)]
         struct Op<'a, V> {
             visitor: &'a mut V,
         }
 
-        impl<'a, V, K, T, const PREFIX_LEN: usize> InnerNodeOp<K, T, PREFIX_LEN> for Op<'a, V>
+        impl<'a, V, SHAPE: Shape, const PREFIX_LEN: usize> InnerNodeOp<SHAPE, PREFIX_LEN> for Op<'a, V>
         where
-            V: Visitor<K, T, PREFIX_LEN>,
+            V: Visitor<SHAPE, PREFIX_LEN>,
         {
             type Output = V::Output;
 
@@ -74,9 +74,9 @@ impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN>
             /// # Safety
             ///
             /// FIXME(https://github.com/declanvk/blart/issues/34): same cause as below
-            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = T>>(
+            unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
                 self,
-                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+                inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
             ) -> Self::Output {
                 inner_node_ptr.visit_with(self.visitor)
             }
@@ -90,10 +90,13 @@ impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN>
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize, N: Node<PREFIX_LEN> + Visitable<K, T, PREFIX_LEN>>
-    Visitable<K, T, PREFIX_LEN> for NodePtr<PREFIX_LEN, N>
+impl<
+        SHAPE: Shape,
+        const PREFIX_LEN: usize,
+        N: Node<SHAPE, PREFIX_LEN> + Visitable<SHAPE, PREFIX_LEN>,
+    > Visitable<SHAPE, PREFIX_LEN> for NodePtr<SHAPE, PREFIX_LEN, N>
 {
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         // FIXME(https://github.com/declanvk/blart/issues/34): This is broken in a couple ways:
         //  1. The `Visitor`/`Visitable` trait methods likely all need to be marked
         //     unsafe, since they are operating on the raw nodes of the tree. The
@@ -111,59 +114,69 @@ impl<K, T, const PREFIX_LEN: usize, N: Node<PREFIX_LEN> + Visitable<K, T, PREFIX
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode4<K, T, PREFIX_LEN> {
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitable<SHAPE, PREFIX_LEN>
+    for InnerNode4<SHAPE, PREFIX_LEN>
+{
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         combine_inner_node_child_output(self.iter(), visitor)
     }
 
-    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         visitor.visit_node4(self)
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode16<K, T, PREFIX_LEN> {
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitable<SHAPE, PREFIX_LEN>
+    for InnerNode16<SHAPE, PREFIX_LEN>
+{
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         combine_inner_node_child_output(self.iter(), visitor)
     }
 
-    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         visitor.visit_node16(self)
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode48<K, T, PREFIX_LEN> {
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitable<SHAPE, PREFIX_LEN>
+    for InnerNode48<SHAPE, PREFIX_LEN>
+{
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         combine_inner_node_child_output(self.iter(), visitor)
     }
 
-    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         visitor.visit_node48(self)
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode256<K, T, PREFIX_LEN> {
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitable<SHAPE, PREFIX_LEN>
+    for InnerNode256<SHAPE, PREFIX_LEN>
+{
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         combine_inner_node_child_output(self.iter(), visitor)
     }
 
-    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         visitor.visit_node256(self)
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for LeafNode<K, T, PREFIX_LEN> {
-    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitable<SHAPE, PREFIX_LEN>
+    for LeafNode<SHAPE, PREFIX_LEN>
+{
+    fn super_visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         visitor.default_output()
     }
 
-    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+    fn visit_with<V: Visitor<SHAPE, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         visitor.visit_leaf(self)
     }
 }
 
 /// The `Visitor` trait allows creating new operations on the radix tree by
 /// overriding specific handling methods for each of the node types.
-pub trait Visitor<K, V, const PREFIX_LEN: usize>: Sized {
+pub trait Visitor<SHAPE: Shape, const PREFIX_LEN: usize>: Sized {
     /// The type of value that the visitor produces.
     type Output;
 
@@ -174,33 +187,37 @@ pub trait Visitor<K, V, const PREFIX_LEN: usize>: Sized {
     fn combine_output(&self, o1: Self::Output, o2: Self::Output) -> Self::Output;
 
     /// Visit a [`InnerNode4`].
-    fn visit_node4(&mut self, t: &InnerNode4<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node4(&mut self, t: &InnerNode4<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self)
     }
 
     /// Visit a [`InnerNode16`].
-    fn visit_node16(&mut self, t: &InnerNode16<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node16(&mut self, t: &InnerNode16<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self)
     }
 
     /// Visit a [`InnerNode48`].
-    fn visit_node48(&mut self, t: &InnerNode48<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node48(&mut self, t: &InnerNode48<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self)
     }
 
     /// Visit a [`InnerNode256`].
-    fn visit_node256(&mut self, t: &InnerNode256<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node256(&mut self, t: &InnerNode256<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self)
     }
 
     /// Visit a [`LeafNode`].
-    fn visit_leaf(&mut self, t: &LeafNode<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_leaf(&mut self, t: &LeafNode<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self)
     }
 }
 
-fn combine_inner_node_child_output<K, T, const PREFIX_LEN: usize, V: Visitor<K, T, PREFIX_LEN>>(
-    mut iter: impl Iterator<Item = (u8, OpaqueNodePtr<K, T, PREFIX_LEN>)>,
+fn combine_inner_node_child_output<
+    SHAPE: Shape,
+    const PREFIX_LEN: usize,
+    V: Visitor<SHAPE, PREFIX_LEN>,
+>(
+    mut iter: impl Iterator<Item = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>,
     visitor: &mut V,
 ) -> V::Output {
     if let Some((_, first)) = iter.next() {

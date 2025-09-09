@@ -1,4 +1,4 @@
-use crate::raw::{LeafNode, NodePtr, OpaqueNodePtr};
+use crate::raw::{LeafNode, NodePtr, OpaqueNodePtr, Shape};
 
 /// Search for the leaf with the minimum key, by lexicographic ordering.
 ///
@@ -7,9 +7,9 @@ use crate::raw::{LeafNode, NodePtr, OpaqueNodePtr};
 /// on `root` or any child node of `root`. This function will arbitrarily
 /// read to any child in the given tree.
 #[inline]
-pub unsafe fn minimum_unchecked<K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
-) -> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>> {
+pub unsafe fn minimum_unchecked<SHAPE: Shape, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+) -> NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>> {
     let mut current_node = root;
 
     loop {
@@ -28,9 +28,9 @@ pub unsafe fn minimum_unchecked<K, V, const PREFIX_LEN: usize>(
 /// on `root` or any child node of `root`. This function will arbitrarily
 /// read to any child in the given tree.
 #[inline]
-pub unsafe fn maximum_unchecked<K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
-) -> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>> {
+pub unsafe fn maximum_unchecked<SHAPE: Shape, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+) -> NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>> {
     let mut current_node = root;
 
     loop {

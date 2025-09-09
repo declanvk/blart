@@ -11,7 +11,7 @@ use crate::{
     allocator::Allocator,
     raw::{
         visitor::{Visitable, Visitor},
-        InnerNode, LeafNode, NodePtr, NodeType, OpaqueNodePtr, OptionalLeafPtr,
+        InnerNode, LeafNode, NodePtr, NodeType, OpaqueNodePtr, OptionalLeafPtr, Shape,
     },
     AsBytes, TreeMap,
 };
@@ -40,11 +40,11 @@ impl<const LEN: usize> PartialEq<[u8; LEN]> for KeyPrefix {
 /// [`WellFormedChecker`] for more context.
 #[derive(PartialEq, Eq)]
 #[non_exhaustive]
-pub enum MalformedTreeError<K, V, const PREFIX_LEN: usize> {
+pub enum MalformedTreeError<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// A loop was observed between nodes
     LoopFound {
         /// The node that was observed more than once while traversing the tree
-        node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        node_ptr: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
         /// The key prefix when the node was first observed
         first_observed: KeyPrefix,
         /// The key prefix when the node was observed a second time
@@ -92,19 +92,19 @@ pub enum MalformedTreeError<K, V, const PREFIX_LEN: usize> {
         /// The key bytes of the broken leaf node
         leaf_key: Vec<u8>,
         /// The expected `previous` pointer value
-        expected_previous: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        expected_previous: OptionalLeafPtr<SHAPE, PREFIX_LEN>,
         /// The expected `next` pointer value
-        expected_next: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        expected_next: OptionalLeafPtr<SHAPE, PREFIX_LEN>,
         /// The actual `previous` pointer value
-        actual_previous: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        actual_previous: OptionalLeafPtr<SHAPE, PREFIX_LEN>,
         /// The actual `next` pointer value
-        actual_next: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        actual_next: OptionalLeafPtr<SHAPE, PREFIX_LEN>,
     },
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for MalformedTreeError<K, V, PREFIX_LEN>
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for MalformedTreeError<SHAPE, PREFIX_LEN>
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -167,9 +167,9 @@ where
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Display for MalformedTreeError<K, V, PREFIX_LEN>
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Display for MalformedTreeError<SHAPE, PREFIX_LEN>
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -260,7 +260,7 @@ where
     }
 }
 
-impl<K: Clone, V, const PREFIX_LEN: usize> Clone for MalformedTreeError<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Clone for MalformedTreeError<SHAPE, PREFIX_LEN> {
     fn clone(&self) -> Self {
         match self {
             Self::LoopFound {
@@ -317,7 +317,10 @@ impl<K: Clone, V, const PREFIX_LEN: usize> Clone for MalformedTreeError<K, V, PR
     }
 }
 
-impl<K: AsBytes, V, const PREFIX_LEN: usize> Error for MalformedTreeError<K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Error for MalformedTreeError<SHAPE, PREFIX_LEN> where
+    SHAPE::Key: AsBytes
+{
+}
 
 /// A visitor of the radix tree which checks that the tree is well-formed.
 ///
@@ -341,15 +344,15 @@ impl<K: AsBytes, V, const PREFIX_LEN: usize> Error for MalformedTreeError<K, V, 
 /// "well-formed" (by the definition given above) if the checker returns
 /// `Ok(())`.
 #[derive(Debug)]
-pub struct WellFormedChecker<K, V, const PREFIX_LEN: usize> {
+pub struct WellFormedChecker<SHAPE: Shape, const PREFIX_LEN: usize> {
     current_key_prefix: Vec<u8>,
-    seen_nodes: HashMap<OpaqueNodePtr<K, V, PREFIX_LEN>, KeyPrefix>,
-    seen_leaf_nodes: Vec<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>>,
+    seen_nodes: HashMap<OpaqueNodePtr<SHAPE, PREFIX_LEN>, KeyPrefix>,
+    seen_leaf_nodes: Vec<NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> WellFormedChecker<K, V, PREFIX_LEN>
+impl<SHAPE: Shape, const PREFIX_LEN: usize> WellFormedChecker<SHAPE, PREFIX_LEN>
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
     /// Traverse the given tree and check that it is well-formed. Returns the
     /// number of leaf nodes in the tree.
@@ -357,8 +360,8 @@ where
     /// # Errors
     ///  - Returns an error if the given tree is not well-formed.
     pub fn check<A: Allocator>(
-        tree: &TreeMap<K, V, PREFIX_LEN, A>,
-    ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
+        tree: &TreeMap<SHAPE::Key, SHAPE::Value, PREFIX_LEN, A>,
+    ) -> Result<WellFormedTreeStats, MalformedTreeError<SHAPE, PREFIX_LEN>> {
         tree.state
             .as_ref()
             .map(|state| {
@@ -385,8 +388,8 @@ where
     /// # Errors
     ///  - Returns an error if the given tree is not well-formed.
     pub(crate) unsafe fn check_tree(
-        tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
-    ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
+        tree: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+    ) -> Result<WellFormedTreeStats, MalformedTreeError<SHAPE, PREFIX_LEN>> {
         let mut visitor = WellFormedChecker {
             current_key_prefix: vec![],
             seen_nodes: HashMap::new(),
@@ -395,7 +398,7 @@ where
 
         // We see the root node at the empty prefix
         visitor.seen_nodes.insert(tree, KeyPrefix::default());
-        if let Some(leaf_ptr) = tree.cast::<LeafNode<K, V, PREFIX_LEN>>() {
+        if let Some(leaf_ptr) = tree.cast::<LeafNode<SHAPE, PREFIX_LEN>>() {
             visitor.seen_leaf_nodes.push(leaf_ptr);
         }
 
@@ -408,7 +411,7 @@ where
         Ok(stats)
     }
 
-    fn verify_leaves_linked_list(&self) -> Result<(), MalformedTreeError<K, V, PREFIX_LEN>> {
+    fn verify_leaves_linked_list(&self) -> Result<(), MalformedTreeError<SHAPE, PREFIX_LEN>> {
         for (idx, leaf_ptr) in self.seen_leaf_nodes.iter().enumerate() {
             let leaf = leaf_ptr.read();
 
@@ -441,9 +444,9 @@ where
     fn visit_inner_node<N>(
         &mut self,
         inner_node: &N,
-    ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>>
+    ) -> Result<WellFormedTreeStats, MalformedTreeError<SHAPE, PREFIX_LEN>>
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+        N: InnerNode<SHAPE, PREFIX_LEN>,
     {
         let original_key_prefix_len = self.current_key_prefix.len();
 
@@ -477,7 +480,7 @@ where
                 },
             }
 
-            if let Some(leaf_node_ptr) = child_pointer.cast::<LeafNode<K, V, PREFIX_LEN>>() {
+            if let Some(leaf_node_ptr) = child_pointer.cast::<LeafNode<SHAPE, PREFIX_LEN>>() {
                 self.seen_leaf_nodes.push(leaf_node_ptr);
             }
 
@@ -547,12 +550,12 @@ impl AddAssign for WellFormedTreeStats {
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Visitor<K, V, PREFIX_LEN>
-    for WellFormedChecker<K, V, PREFIX_LEN>
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitor<SHAPE, PREFIX_LEN>
+    for WellFormedChecker<SHAPE, PREFIX_LEN>
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
-    type Output = Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>>;
+    type Output = Result<WellFormedTreeStats, MalformedTreeError<SHAPE, PREFIX_LEN>>;
 
     fn default_output(&self) -> Self::Output {
         // Chose zero so that any places that call `default_output` don't influence the
@@ -564,23 +567,23 @@ where
         Ok(o1? + o2?)
     }
 
-    fn visit_node4(&mut self, t: &super::InnerNode4<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node4(&mut self, t: &super::InnerNode4<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.visit_inner_node(t)
     }
 
-    fn visit_node16(&mut self, t: &super::InnerNode16<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node16(&mut self, t: &super::InnerNode16<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.visit_inner_node(t)
     }
 
-    fn visit_node48(&mut self, t: &super::InnerNode48<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node48(&mut self, t: &super::InnerNode48<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.visit_inner_node(t)
     }
 
-    fn visit_node256(&mut self, t: &super::InnerNode256<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node256(&mut self, t: &super::InnerNode256<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.visit_inner_node(t)
     }
 
-    fn visit_leaf(&mut self, t: &super::LeafNode<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_leaf(&mut self, t: &super::LeafNode<SHAPE, PREFIX_LEN>) -> Self::Output {
         if !t.key_ref().as_bytes().starts_with(&self.current_key_prefix) {
             let current_key_prefix: KeyPrefix = self.current_key_prefix.as_slice().into();
             return Err(MalformedTreeError::PrefixMismatch {

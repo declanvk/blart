@@ -3,7 +3,7 @@ use core::{cmp::Ordering, marker::PhantomData};
 use crate::{
     raw::{
         AttemptOptimisticPrefixMatch, InnerNode, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr,
-        OptionalLeafPtr, PessimisticMismatch, PrefixMatch,
+        OptionalLeafPtr, PessimisticMismatch, PrefixMatch, Shape,
     },
     AsBytes,
 };
@@ -63,9 +63,9 @@ impl PrefixMatchBehavior {
     /// depending on the current behavior and attempt to match the prefix of the
     /// given inner node against the given key.
     #[inline]
-    pub fn match_prefix<K, V, const PREFIX_LEN: usize>(
+    pub fn match_prefix<SHAPE: Shape, const PREFIX_LEN: usize>(
         &mut self,
-        inner_node: &impl InnerNode<PREFIX_LEN, Key = K, Value = V>,
+        inner_node: &impl InnerNode<SHAPE, PREFIX_LEN>,
         key_bytes: &[u8],
     ) -> Result<AttemptOptimisticPrefixMatch, PessimisticMismatch> {
         let result = match self {
@@ -113,12 +113,15 @@ impl PrefixMatchBehavior {
     ///
     /// This is a minor optimization to reduce the amount of work needed
     /// confirming that a lookup found the right leaf node.
-    pub fn compare_leaf_key<K: AsBytes, V, const PREFIX_LEN: usize>(
+    pub fn compare_leaf_key<SHAPE: Shape, const PREFIX_LEN: usize>(
         self,
-        leaf: &LeafNode<K, V, PREFIX_LEN>,
+        leaf: &LeafNode<SHAPE, PREFIX_LEN>,
         key_bytes: &[u8],
         current_depth: usize,
-    ) -> Ordering {
+    ) -> Ordering
+    where
+        SHAPE::Key: AsBytes,
+    {
         match self {
             PrefixMatchBehavior::Pessimistic => {
                 let leaf_key_bytes = leaf.key_ref().as_bytes();
@@ -147,12 +150,15 @@ impl PrefixMatchBehavior {
     ///
     /// This is a minor optimization to reduce the amount of work needed
     /// confirming that a lookup found the right leaf node.
-    pub fn matches_leaf_key<K: AsBytes, V, const PREFIX_LEN: usize>(
+    pub fn matches_leaf_key<SHAPE: Shape, const PREFIX_LEN: usize>(
         self,
-        leaf: &LeafNode<K, V, PREFIX_LEN>,
+        leaf: &LeafNode<SHAPE, PREFIX_LEN>,
         key_bytes: &[u8],
         current_depth: usize,
-    ) -> bool {
+    ) -> bool
+    where
+        SHAPE::Key: AsBytes,
+    {
         match self {
             PrefixMatchBehavior::Pessimistic => {
                 let leaf_key_bytes = leaf.key_ref().as_bytes();
@@ -177,12 +183,15 @@ impl PrefixMatchBehavior {
     ///  - If the current behavior is "pessimistic", then only the key bytes
     ///    that were not used during the lookup process will be tested against
     ///    the corresponding leaf key bytes.
-    pub fn leaf_key_is_prefix<K: AsBytes, V, const PREFIX_LEN: usize>(
+    pub fn leaf_key_is_prefix<SHAPE: Shape, const PREFIX_LEN: usize>(
         self,
-        leaf: &LeafNode<K, V, PREFIX_LEN>,
+        leaf: &LeafNode<SHAPE, PREFIX_LEN>,
         key_bytes: &[u8],
         current_depth: usize,
-    ) -> bool {
+    ) -> bool
+    where
+        SHAPE::Key: AsBytes,
+    {
         match self {
             PrefixMatchBehavior::Pessimistic => {
                 let leaf_key_bytes = leaf.key_ref().as_bytes();
@@ -206,12 +215,12 @@ impl PrefixMatchBehavior {
 ///  - This function cannot be called concurrently with any mutating operation
 ///    on `root` or any child node of `root`. This function will arbitrarily
 ///    read to any child in the given tree.
-pub unsafe fn search_unchecked<K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+pub unsafe fn search_unchecked<SHAPE: Shape, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     key_bytes: &[u8],
-) -> OptionalLeafPtr<K, V, PREFIX_LEN>
+) -> OptionalLeafPtr<SHAPE, PREFIX_LEN>
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
     let mut current_node = root;
     let mut current_depth = 0;
@@ -251,12 +260,12 @@ where
 ///  - This function cannot be called concurrently with any mutating operation
 ///    on `root` or any child node of `root`. This function will arbitrarily
 ///    read to any child in the given tree.
-pub unsafe fn prefix_search_unchecked<K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+pub unsafe fn prefix_search_unchecked<SHAPE: Shape, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     key_bytes: &[u8],
-) -> OptionalLeafPtr<K, V, PREFIX_LEN>
+) -> OptionalLeafPtr<SHAPE, PREFIX_LEN>
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
     let mut current_node = root;
     let mut current_depth = 0;
@@ -291,17 +300,17 @@ where
 
 /// See [`CheckPrefixLookupChild::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
 #[derive(Debug)]
-pub struct CheckPrefixLookupChild<'a, K: AsBytes, V, const PREFIX_LEN: usize> {
+pub struct CheckPrefixLookupChild<'a, SHAPE: Shape, const PREFIX_LEN: usize> {
     pub key_bytes: &'a [u8],
     pub current_depth: &'a mut usize,
     pub prefix_match_behavior: &'a mut PrefixMatchBehavior,
-    pub _marker: PhantomData<(K, V, [(); PREFIX_LEN])>,
+    pub _marker: PhantomData<(SHAPE, [(); PREFIX_LEN])>,
 }
 
-impl<'a, K: AsBytes, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
-    for CheckPrefixLookupChild<'a, K, V, PREFIX_LEN>
+impl<'a, SHAPE: Shape, const PREFIX_LEN: usize> InnerNodeOp<SHAPE, PREFIX_LEN>
+    for CheckPrefixLookupChild<'a, SHAPE, PREFIX_LEN>
 {
-    type Output = Option<OpaqueNodePtr<K, V, PREFIX_LEN>>;
+    type Output = Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>;
 
     /// For the given `InnerNode`, check the node prefix, then lookup the child
     /// based on the search depth.
@@ -312,9 +321,9 @@ impl<'a, K: AsBytes, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
     /// # Safety
     /// No other write to the `inner_ptr` node can happen while this function
     /// runs.
-    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+    unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
         self,
-        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+        inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
     ) -> Self::Output {
         let Self {
             key_bytes,

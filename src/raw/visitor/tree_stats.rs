@@ -2,7 +2,10 @@ use core::ops::Add;
 
 use crate::{
     allocator::Allocator,
-    raw::{InnerNode, InnerNode16, InnerNode256, InnerNode4, InnerNode48, LeafNode, OpaqueNodePtr},
+    raw::{
+        InnerNode, InnerNode16, InnerNode256, InnerNode4, InnerNode48, LeafNode, OpaqueNodePtr,
+        Shape,
+    },
     visitor::{Visitable, Visitor},
     AsBytes, TreeMap,
 };
@@ -33,9 +36,12 @@ impl TreeStatsCollector {
     ///  - This function cannot be called concurrently with any mutating
     ///    operation on `root` or any child node of `root`. This function will
     ///    read to all children in the given tree.
-    pub unsafe fn collect_ptr<K: AsBytes, V, const PREFIX_LEN: usize>(
-        root: &OpaqueNodePtr<K, V, PREFIX_LEN>,
-    ) -> TreeStats {
+    pub unsafe fn collect_ptr<SHAPE: Shape, const PREFIX_LEN: usize>(
+        root: &OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+    ) -> TreeStats
+    where
+        SHAPE::Key: AsBytes,
+    {
         let mut collector = TreeStatsCollector {
             current: TreeStats::default(),
         };
@@ -76,9 +82,9 @@ pub struct InnerNodeStats {
 }
 
 impl InnerNodeStats {
-    fn aggregate_data<K, V, const PREFIX_LEN: usize, N>(&mut self, t: &N)
+    fn aggregate_data<SHAPE: Shape, const PREFIX_LEN: usize, N>(&mut self, t: &N)
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+        N: InnerNode<SHAPE, PREFIX_LEN>,
     {
         self.count += 1;
         self.total_slots += N::TYPE.upper_capacity();
@@ -212,9 +218,9 @@ impl TreeStats {
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Visitor<K, V, PREFIX_LEN> for TreeStatsCollector
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Visitor<SHAPE, PREFIX_LEN> for TreeStatsCollector
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
     type Output = ();
 
@@ -222,31 +228,31 @@ where
 
     fn combine_output(&self, _: Self::Output, _: Self::Output) -> Self::Output {}
 
-    fn visit_node4(&mut self, t: &InnerNode4<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node4(&mut self, t: &InnerNode4<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self);
         self.current.node4.aggregate_data(t);
         self.current.tree.aggregate_data(t);
     }
 
-    fn visit_node16(&mut self, t: &InnerNode16<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node16(&mut self, t: &InnerNode16<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self);
         self.current.node16.aggregate_data(t);
         self.current.tree.aggregate_data(t);
     }
 
-    fn visit_node48(&mut self, t: &InnerNode48<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node48(&mut self, t: &InnerNode48<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self);
         self.current.node48.aggregate_data(t);
         self.current.tree.aggregate_data(t);
     }
 
-    fn visit_node256(&mut self, t: &InnerNode256<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node256(&mut self, t: &InnerNode256<SHAPE, PREFIX_LEN>) -> Self::Output {
         t.super_visit_with(self);
         self.current.node256.aggregate_data(t);
         self.current.tree.aggregate_data(t);
     }
 
-    fn visit_leaf(&mut self, t: &LeafNode<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_leaf(&mut self, t: &LeafNode<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.current.leaf.count += 1;
         self.current.leaf.sum_key_bytes += t.key_ref().as_bytes().len();
         self.current.leaf.mem_usage += core::mem::size_of_val(t);

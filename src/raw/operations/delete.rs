@@ -4,26 +4,27 @@ use super::PrefixMatchBehavior;
 use crate::{
     allocator::Allocator,
     raw::{
-        operations::lookup, InnerNode, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr, TreePath,
-        TreePathSearch,
+        operations::lookup, InnerNode, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr, Shape,
+        TreePath, TreePathSearch,
     },
     AsBytes,
 };
 
 /// See [`RemoveChildFromInnerNodeAndCompress::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
 #[derive(Debug)]
-struct RemoveChildFromInnerNodeAndCompress<'a, K, V, A: Allocator, const PREFIX_LEN: usize> {
+struct RemoveChildFromInnerNodeAndCompress<'a, SHAPE: Shape, const PREFIX_LEN: usize, A: Allocator>
+{
     key_fragment: u8,
     #[cfg(debug_assertions)]
-    expected_leaf_node: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    expected_leaf_node: NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
     alloc: &'a A,
-    _marker: PhantomData<(K, V, [(); PREFIX_LEN])>,
+    _marker: PhantomData<(SHAPE, [(); PREFIX_LEN])>,
 }
 
-impl<'a, K, V, A: Allocator, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
-    for RemoveChildFromInnerNodeAndCompress<'a, K, V, A, PREFIX_LEN>
+impl<'a, SHAPE: Shape, const PREFIX_LEN: usize, A: Allocator> InnerNodeOp<SHAPE, PREFIX_LEN>
+    for RemoveChildFromInnerNodeAndCompress<'a, SHAPE, PREFIX_LEN, A>
 {
-    type Output = Option<OpaqueNodePtr<K, V, PREFIX_LEN>>;
+    type Output = Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>;
 
     /// Remove a child node from the given inner node, return the child node
     /// pointer if it was compressed.
@@ -39,9 +40,9 @@ impl<'a, K, V, A: Allocator, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_L
     ///    inner node either.
     ///  - `alloc` must be the same allocator that was used to allocate the
     ///    nodes of the trie.
-    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+    unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
         self,
-        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+        inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
     ) -> Self::Output {
         let Self {
             key_fragment,
@@ -65,7 +66,7 @@ impl<'a, K, V, A: Allocator, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_L
             );
             let removed = _removed.unwrap();
             debug_assert!(
-                removed.is::<LeafNode<K, V, PREFIX_LEN>>(),
+                removed.is::<LeafNode<SHAPE, PREFIX_LEN>>(),
                 "child at [{key_fragment}] in inner node [{inner_node:?}] must be a leaf node"
             );
             debug_assert_eq!(
@@ -156,14 +157,14 @@ impl<'a, K, V, A: Allocator, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_L
 ///    other mutable references.
 ///  - `alloc` must be the same allocator that was used to allocate the nodes of
 ///    the trie.
-unsafe fn inner_delete_non_root_unchecked<K, V, const PREFIX_LEN: usize, A: Allocator>(
-    leaf_node_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-    parent_node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
+unsafe fn inner_delete_non_root_unchecked<SHAPE: Shape, const PREFIX_LEN: usize, A: Allocator>(
+    leaf_node_ptr: NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
+    parent_node_ptr: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     child_key_byte: u8,
-    grandparent_node_ptr: Option<(OpaqueNodePtr<K, V, PREFIX_LEN>, u8)>,
-    original_root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    grandparent_node_ptr: Option<(OpaqueNodePtr<SHAPE, PREFIX_LEN>, u8)>,
+    original_root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     alloc: &A,
-) -> DeleteResult<K, V, PREFIX_LEN> {
+) -> DeleteResult<SHAPE, PREFIX_LEN> {
     // SAFETY: Covered by function safety doc.
     let new_parent_node_ptr = match unsafe {
         parent_node_ptr.map_inner_node(RemoveChildFromInnerNodeAndCompress {
@@ -213,27 +214,39 @@ unsafe fn inner_delete_non_root_unchecked<K, V, const PREFIX_LEN: usize, A: Allo
 }
 
 /// The results of a successful delete operation
-#[derive(Debug)]
-pub struct DeleteResult<K, V, const PREFIX_LEN: usize> {
+pub struct DeleteResult<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// The new root node for the tree, after the delete has been applied.
     ///
     /// If `None`, that means the tree is now empty.
-    pub new_root: Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+    pub new_root: Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>,
 
     /// The leaf node that was successfully deleted.
-    pub deleted_leaf: LeafNode<K, V, PREFIX_LEN>,
+    pub deleted_leaf: LeafNode<SHAPE, PREFIX_LEN>,
+}
+
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for DeleteResult<SHAPE, PREFIX_LEN>
+where
+    SHAPE::Key: fmt::Debug,
+    SHAPE::Value: fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeleteResult")
+            .field("new_root", &self.new_root)
+            .field("deleted_leaf", &self.deleted_leaf)
+            .finish()
+    }
 }
 
 /// This struct represents a location in the trie that can be deleted.
-pub struct DeletePoint<K, V, const PREFIX_LEN: usize> {
+pub struct DeletePoint<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// The path to the leaf node to delete.
-    pub path: TreePath<K, V, PREFIX_LEN>,
+    pub path: TreePath<SHAPE, PREFIX_LEN>,
 
     /// The node to delete.
-    pub leaf_node_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    pub leaf_node_ptr: NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for DeletePoint<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for DeletePoint<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DeletePoint")
             .field("path", &self.path)
@@ -242,7 +255,7 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for DeletePoint<K, V, PREFIX_LEN>
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> DeletePoint<SHAPE, PREFIX_LEN> {
     /// Handle the logic of deleting a leaf node from the tree, after it has
     /// been found.
     ///
@@ -260,9 +273,9 @@ impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
     ///    pointers are returned in [`DeleteResult`].
     pub unsafe fn apply<A: Allocator>(
         self,
-        root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
         alloc: &A,
-    ) -> DeleteResult<K, V, PREFIX_LEN> {
+    ) -> DeleteResult<SHAPE, PREFIX_LEN> {
         match self.path {
             TreePath::Root => {
                 // The leaf node was also the root node. We don't need to remove the leaf from
@@ -327,12 +340,12 @@ impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
 /// This function cannot be called concurrently with any mutating operation
 /// on `root` or any child node of `root`. This function will arbitrarily
 /// read to any child in the given tree.
-pub unsafe fn search_for_delete_point<K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+pub unsafe fn search_for_delete_point<SHAPE: Shape, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     key_bytes: &[u8],
-) -> Option<DeletePoint<K, V, PREFIX_LEN>>
+) -> Option<DeletePoint<SHAPE, PREFIX_LEN>>
 where
-    K: AsBytes,
+    SHAPE::Key: AsBytes,
 {
     let mut path = TreePathSearch::default();
     let mut current_node = root;
@@ -389,9 +402,9 @@ where
 ///    on `root` or any child node of `root`. This function will arbitrarily
 ///    read to any child in the given tree.
 #[inline]
-pub unsafe fn find_minimum_to_delete<K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
-) -> DeletePoint<K, V, PREFIX_LEN> {
+pub unsafe fn find_minimum_to_delete<SHAPE: Shape, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+) -> DeletePoint<SHAPE, PREFIX_LEN> {
     let mut path = TreePathSearch::default();
     let mut current_node = root;
 
@@ -420,9 +433,9 @@ pub unsafe fn find_minimum_to_delete<K, V, const PREFIX_LEN: usize>(
 ///    on `root` or any child node of `root`. This function will arbitrarily
 ///    read to any child in the given tree.
 #[inline]
-pub unsafe fn find_maximum_to_delete<K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
-) -> DeletePoint<K, V, PREFIX_LEN> {
+pub unsafe fn find_maximum_to_delete<SHAPE: Shape, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+) -> DeletePoint<SHAPE, PREFIX_LEN> {
     let mut path = TreePathSearch::default();
     let mut current_node = root;
 

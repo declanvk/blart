@@ -12,19 +12,19 @@ use core::{
 };
 
 use crate::raw::{
-    Header, InnerNode, InnerNode48, Node, NodeType, OpaqueNodePtr, RestrictedNodeIndex,
+    Header, InnerNode, InnerNode48, Node, NodeType, OpaqueNodePtr, RestrictedNodeIndex, Shape,
 };
 
 /// Node that references between 49 and 256 children
 #[repr(C, align(8))]
-pub struct InnerNode256<K, V, const PREFIX_LEN: usize> {
+pub struct InnerNode256<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// The common node fields.
     pub header: Header<PREFIX_LEN>,
     /// An array that directly maps a key byte (as index) to a child node.
-    pub child_pointers: [Option<OpaqueNodePtr<K, V, PREFIX_LEN>>; 256],
+    pub child_pointers: [Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>; 256],
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for InnerNode256<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for InnerNode256<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InnerNode256")
             .field("header", &self.header)
@@ -33,7 +33,7 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for InnerNode256<K, V, PREFIX_LEN
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Clone for InnerNode256<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Clone for InnerNode256<SHAPE, PREFIX_LEN> {
     fn clone(&self) -> Self {
         Self {
             header: self.header.clone(),
@@ -42,34 +42,33 @@ impl<K, V, const PREFIX_LEN: usize> Clone for InnerNode256<K, V, PREFIX_LEN> {
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode256<K, V, PREFIX_LEN> {
-    type Key = K;
-    type Value = V;
-
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Node<SHAPE, PREFIX_LEN>
+    for InnerNode256<SHAPE, PREFIX_LEN>
+{
     const TYPE: NodeType = NodeType::Node256;
 }
 
 // SAFETY: `InnerNode256` is `repr(C)` and has a `Header` as the first field
-unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
-    for InnerNode256<K, V, PREFIX_LEN>
+unsafe impl<SHAPE: Shape, const PREFIX_LEN: usize> InnerNode<SHAPE, PREFIX_LEN>
+    for InnerNode256<SHAPE, PREFIX_LEN>
 {
-    type GrownNode = Self;
+    type GrownNode = InnerNode256<SHAPE, PREFIX_LEN>;
     #[cfg(not(feature = "nightly"))]
     type Iter<'a>
-        = Node256Iter<'a, K, V, PREFIX_LEN>
+        = Node256Iter<'a, SHAPE, PREFIX_LEN>
     where
         Self: 'a;
     #[cfg(feature = "nightly")]
     type Iter<'a>
         = FilterMap<
-        Enumerate<Iter<'a, Option<OpaqueNodePtr<K, V, PREFIX_LEN>>>>,
+        Enumerate<Iter<'a, Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>>>,
         impl FnMut(
-            (usize, &'a Option<OpaqueNodePtr<K, V, PREFIX_LEN>>),
-        ) -> Option<(u8, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
+            (usize, &'a Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>),
+        ) -> Option<(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>,
     >
     where
         Self: 'a;
-    type ShrunkNode = InnerNode48<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode48<SHAPE, PREFIX_LEN>;
 
     fn header(&self) -> &Header<PREFIX_LEN> {
         &self.header
@@ -82,11 +81,11 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
         }
     }
 
-    fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+    fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>> {
         self.child_pointers[usize::from(key_fragment)]
     }
 
-    fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         let key_fragment_idx = usize::from(key_fragment);
         let existing_pointer = self.child_pointers[key_fragment_idx];
         self.child_pointers[key_fragment_idx] = Some(child_pointer);
@@ -95,7 +94,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
         }
     }
 
-    fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+    fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>> {
         let removed_child = self.child_pointers[usize::from(key_fragment)].take();
 
         if removed_child.is_some() {
@@ -157,8 +156,8 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
     fn range(
         &self,
         bound: impl core::ops::RangeBounds<u8>,
-    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>)>
-           + FusedIterator {
+    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)> + FusedIterator
+    {
         {
             match (bound.start_bound(), bound.end_bound()) {
                 (Bound::Excluded(s), Bound::Excluded(e)) if s == e => {
@@ -192,7 +191,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
 
     #[cfg(feature = "nightly")]
     #[cfg_attr(test, mutants::skip)]
-    fn min(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn min(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         // SAFETY: Due to niche optimization Option<NonNull> has the same
         // size as NonNull and NonNull has the same size as usize
         // so it's safe to transmute
@@ -234,7 +233,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
     }
 
     #[cfg(not(feature = "nightly"))]
-    fn min(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn min(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         for (key, child_pointer) in self.child_pointers.iter().enumerate() {
             match child_pointer {
                 Some(child_pointer) => return (key as u8, *child_pointer),
@@ -246,7 +245,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
 
     #[cfg(feature = "nightly")]
     #[cfg_attr(test, mutants::skip)]
-    fn max(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn max(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         // SAFETY: Due to niche optimization Option<NonNull> has the same
         // size as NonNull and NonNull has the same size as usize
         // so it's safe to transmute
@@ -290,7 +289,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
     }
 
     #[cfg(not(feature = "nightly"))]
-    fn max(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn max(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         for (key, child_pointer) in self.child_pointers.iter().enumerate().rev() {
             match child_pointer {
                 Some(child_pointer) => return (key as u8, *child_pointer),
@@ -303,13 +302,13 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN>
 
 /// This struct is an iterator over the children of a [`InnerNode256`].
 #[cfg(not(feature = "nightly"))]
-pub struct Node256Iter<'a, K, V, const PREFIX_LEN: usize> {
-    pub(crate) it: Enumerate<Iter<'a, Option<OpaqueNodePtr<K, V, PREFIX_LEN>>>>,
+pub struct Node256Iter<'a, SHAPE: Shape, const PREFIX_LEN: usize> {
+    pub(crate) it: Enumerate<Iter<'a, Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>>>,
 }
 
 #[cfg(not(feature = "nightly"))]
-impl<K, V, const PREFIX_LEN: usize> Iterator for Node256Iter<'_, K, V, PREFIX_LEN> {
-    type Item = (u8, OpaqueNodePtr<K, V, PREFIX_LEN>);
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Iterator for Node256Iter<'_, SHAPE, PREFIX_LEN> {
+    type Item = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>);
 
     fn next(&mut self) -> Option<Self::Item> {
         for (key, node) in self.it.by_ref() {
@@ -323,7 +322,9 @@ impl<K, V, const PREFIX_LEN: usize> Iterator for Node256Iter<'_, K, V, PREFIX_LE
 }
 
 #[cfg(not(feature = "nightly"))]
-impl<K, V, const PREFIX_LEN: usize> DoubleEndedIterator for Node256Iter<'_, K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> DoubleEndedIterator
+    for Node256Iter<'_, SHAPE, PREFIX_LEN>
+{
     fn next_back(&mut self) -> Option<Self::Item> {
         while let Some((key, node)) = self.it.next_back() {
             match node {
@@ -336,7 +337,7 @@ impl<K, V, const PREFIX_LEN: usize> DoubleEndedIterator for Node256Iter<'_, K, V
 }
 
 #[cfg(not(feature = "nightly"))]
-impl<K, V, const PREFIX_LEN: usize> FusedIterator for Node256Iter<'_, K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> FusedIterator for Node256Iter<'_, SHAPE, PREFIX_LEN> {}
 
 #[cfg(test)]
 mod tests {
@@ -461,9 +462,9 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNode256<K, V, PREFIX_LEN>,
+            node: &InnerNode256<SHAPE, PREFIX_LEN>,
             bound: impl RangeBounds<u8>,
-            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+            expected_pairs: [(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>); N],
         ) {
             let pairs = node.range(bound).collect::<Vec<_>>();
             assert_eq!(pairs, expected_pairs);
@@ -534,9 +535,9 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNode256<K, V, PREFIX_LEN>,
+            node: &InnerNode256<SHAPE, PREFIX_LEN>,
             bound: impl RangeBounds<u8>,
-            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+            expected_pairs: [(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>); N],
         ) {
             let pairs = node.range(bound).collect::<Vec<_>>();
             assert_eq!(pairs, expected_pairs);

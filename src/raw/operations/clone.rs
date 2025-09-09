@@ -4,19 +4,19 @@ use alloc::vec::Vec;
 
 use crate::{
     allocator::Allocator,
-    raw::{InnerNode, InnerNodeOp, LeafNode, Node, NodePtr, OpaqueNodePtr},
+    raw::{InnerNode, InnerNodeOp, LeafNode, Node, NodePtr, OpaqueNodePtr, Shape},
     AsBytes,
 };
 
 /// The result of cloning a trie
 #[derive(Debug)]
-pub struct CloneResult<K, V, const PREFIX_LEN: usize> {
+pub struct CloneResult<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// The new root node of the trie
-    pub root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    pub root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     /// The first leaf in the trie, aka the leaf with the minimum key
-    pub min_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    pub min_leaf: NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
     /// The last leaf in the trie, aka the leaf with the maximum key
-    pub max_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    pub max_leaf: NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
 }
 
 /// Clone the given trie and all the key-values paired contained.
@@ -28,23 +28,22 @@ pub struct CloneResult<K, V, const PREFIX_LEN: usize> {
 ///
 /// This function can only be called while there are no mutable references to
 /// any of the nodes in this trie.
-pub unsafe fn clone_unchecked<
-    K: Clone + AsBytes,
-    V: Clone,
-    A: Allocator,
-    const PREFIX_LEN: usize,
->(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+pub unsafe fn clone_unchecked<SHAPE: Shape, A: Allocator, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     alloc: &A,
-) -> CloneResult<K, V, PREFIX_LEN> {
+) -> CloneResult<SHAPE, PREFIX_LEN>
+where
+    SHAPE::Key: Clone + AsBytes,
+    SHAPE::Value: Clone,
+{
     // (expected number of children, Pointer to inner node)
-    let mut unfinished_nodes_stack: Vec<(usize, OpaqueNodePtr<K, V, PREFIX_LEN>)> = Vec::new();
+    let mut unfinished_nodes_stack: Vec<(usize, OpaqueNodePtr<SHAPE, PREFIX_LEN>)> = Vec::new();
     // (Key byte of this node, node pointer)
-    let mut dfs_stack: Vec<(u8, OpaqueNodePtr<K, V, PREFIX_LEN>)> = Vec::new();
+    let mut dfs_stack: Vec<(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)> = Vec::new();
 
-    let mut new_root_node: Option<OpaqueNodePtr<K, V, PREFIX_LEN>> = None;
-    let mut first_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
-    let mut previous_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
+    let mut new_root_node: Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>> = None;
+    let mut first_leaf: Option<NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>> = None;
+    let mut previous_leaf: Option<NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>> = None;
 
     // We're okay to fabricate a key_byte for the root, since it will never be
     // inserted into a parent node
@@ -121,13 +120,13 @@ pub unsafe fn clone_unchecked<
 ///
 /// Additionally, the `unfinished_nodes_stack` must only contain inner nodes, no
 /// leaf nodes.
-unsafe fn update_parent<N, K, V, const PREFIX_LEN: usize>(
-    unfinished_nodes_stack: &mut Vec<(usize, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
-    new_root_node: &mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+unsafe fn update_parent<N, SHAPE: Shape, const PREFIX_LEN: usize>(
+    unfinished_nodes_stack: &mut Vec<(usize, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>,
+    new_root_node: &mut Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>,
     key_byte: u8,
-    new_node_ptr: NodePtr<PREFIX_LEN, N>,
+    new_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
 ) where
-    N: Node<PREFIX_LEN, Key = K, Value = V>,
+    N: Node<SHAPE, PREFIX_LEN>,
 {
     let Some((expected_num_children, parent)) = unfinished_nodes_stack.last() else {
         debug_assert!(
@@ -162,16 +161,16 @@ unsafe fn update_parent<N, K, V, const PREFIX_LEN: usize>(
 
 /// See [`CloneInnerNode::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
 #[derive(Debug)]
-struct CloneInnerNode<'a, K, V, A, const PREFIX_LEN: usize> {
-    unfinished_nodes_stack: &'a mut Vec<(usize, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
-    dfs_stack: &'a mut Vec<(u8, OpaqueNodePtr<K, V, PREFIX_LEN>)>,
-    new_root_node: &'a mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+struct CloneInnerNode<'a, SHAPE: Shape, const PREFIX_LEN: usize, A> {
+    unfinished_nodes_stack: &'a mut Vec<(usize, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>,
+    dfs_stack: &'a mut Vec<(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>,
+    new_root_node: &'a mut Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>,
     key_byte: u8,
     alloc: &'a A,
 }
 
-impl<'a, K, V, A, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
-    for CloneInnerNode<'a, K, V, A, PREFIX_LEN>
+impl<'a, SHAPE: Shape, const PREFIX_LEN: usize, A> InnerNodeOp<SHAPE, PREFIX_LEN>
+    for CloneInnerNode<'a, SHAPE, PREFIX_LEN, A>
 where
     A: Allocator,
 {
@@ -192,9 +191,9 @@ where
     ///  - More of a post-condition, but the `unfinished_nodes_stack` must only
     ///    contain inner nodes.
     #[inline]
-    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+    unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
         self,
-        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+        inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
     ) -> Self::Output {
         let Self {
             unfinished_nodes_stack,

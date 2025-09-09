@@ -30,6 +30,28 @@ pub use inner_node_48::*;
 mod inner_node_compressed;
 pub use inner_node_compressed::*;
 
+/// TODO
+pub trait Shape: Sized {
+    /// TODO
+    type Key;
+    /// TODO
+    type Value;
+
+    /// Apply the given [`InnerNodeOp`] to the specific inner node type
+    /// indicated by the node type from the pointer.
+    ///
+    /// # Safety
+    ///
+    /// The safety invariants must be documented on the concrete implementation
+    /// of the [`InnerNodeOp::call`] function. Any caller of this function must
+    /// pass the safety invariants up until the point where the concrete type is
+    /// known.
+    unsafe fn map_inner_node<const PREFIX_LEN: usize, OP: InnerNodeOp<Self, PREFIX_LEN>>(
+        self,
+        op: OP,
+    ) -> Result<OP::Output, (NodePtr<Self, PREFIX_LEN, LeafNode<Self, PREFIX_LEN>>, OP)>;
+}
+
 /// The representation of inner nodes
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -110,51 +132,51 @@ struct OpaqueValue;
 /// Could be any one of the NodeTypes, need to perform check on the runtime type
 /// and then cast to a [`NodePtr`].
 #[repr(transparent)]
-pub struct OpaqueNodePtr<K, V, const PREFIX_LEN: usize>(
+pub struct OpaqueNodePtr<SHAPE, const PREFIX_LEN: usize>(
     TaggedPointer<OpaqueValue, 3>,
-    PhantomData<(K, V)>,
+    PhantomData<SHAPE>,
 );
 
-impl<K, V, const PREFIX_LEN: usize> Copy for OpaqueNodePtr<K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Copy for OpaqueNodePtr<SHAPE, PREFIX_LEN> {}
 
-impl<K, V, const PREFIX_LEN: usize> Clone for OpaqueNodePtr<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Clone for OpaqueNodePtr<SHAPE, PREFIX_LEN> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for OpaqueNodePtr<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for OpaqueNodePtr<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("OpaqueNodePtr").field(&self.0).finish()
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Pointer for OpaqueNodePtr<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Pointer for OpaqueNodePtr<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Pointer::fmt(&self.0, f)
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Eq for OpaqueNodePtr<K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Eq for OpaqueNodePtr<SHAPE, PREFIX_LEN> {}
 
-impl<K, V, const PREFIX_LEN: usize> PartialEq for OpaqueNodePtr<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> PartialEq for OpaqueNodePtr<SHAPE, PREFIX_LEN> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Hash for OpaqueNodePtr<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Hash for OpaqueNodePtr<SHAPE, PREFIX_LEN> {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         self.0.hash(state);
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> OpaqueNodePtr<SHAPE, PREFIX_LEN> {
     /// Construct a new opaque node pointer from an existing non-null node
     /// pointer.
     pub fn new<N>(pointer: NonNull<N>) -> Self
     where
-        N: Node<PREFIX_LEN, Value = V>,
+        N: Node<SHAPE, PREFIX_LEN>,
     {
         let mut tagged_ptr = TaggedPointer::from(pointer.cast::<OpaqueValue>());
         tagged_ptr.set_data(N::TYPE as usize);
@@ -164,7 +186,7 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
 
     /// Return `true` if this Node_ pointer points to the specified concrete
     /// [`NodeType`].
-    pub fn is<N: Node<PREFIX_LEN>>(&self) -> bool {
+    pub fn is<N: Node<SHAPE, PREFIX_LEN>>(&self) -> bool {
         self.0.to_data() == usize::from(N::TYPE as u8)
     }
 
@@ -172,9 +194,9 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
     /// assertions, if the type of the pointed node matches the given
     /// node type.
     #[inline]
-    pub fn cast<N: Node<PREFIX_LEN>>(self) -> Option<NodePtr<PREFIX_LEN, N>> {
+    pub fn cast<N: Node<SHAPE, PREFIX_LEN>>(self) -> Option<NodePtr<SHAPE, PREFIX_LEN, N>> {
         if self.is::<N>() {
-            Some(NodePtr(self.0.to_ptr().cast::<N>()))
+            Some(NodePtr(self.0.to_ptr().cast::<N>(), PhantomData))
         } else {
             None
         }
@@ -251,34 +273,34 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
     /// pass the safety invariants up until the point where the concrete type is
     /// known.
     #[inline]
-    pub unsafe fn map_inner_node<OP: InnerNodeOp<K, V, PREFIX_LEN>>(
+    pub unsafe fn map_inner_node<OP: InnerNodeOp<SHAPE, PREFIX_LEN>>(
         self,
         op: OP,
-    ) -> Result<OP::Output, (NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>, OP)> {
+    ) -> Result<OP::Output, (NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>, OP)> {
         match self.node_type() {
             NodeType::Node4 => {
-                let ptr = self.0.to_ptr().cast::<InnerNode4<K, V, PREFIX_LEN>>();
+                let ptr = self.0.to_ptr().cast::<InnerNode4<SHAPE, PREFIX_LEN>>();
                 // SAFETY: Covered by safety doc on function
-                Ok(unsafe { op.call(NodePtr(ptr)) })
+                Ok(unsafe { op.call(NodePtr(ptr, PhantomData)) })
             },
             NodeType::Node16 => {
-                let ptr = self.0.to_ptr().cast::<InnerNode16<K, V, PREFIX_LEN>>();
+                let ptr = self.0.to_ptr().cast::<InnerNode16<SHAPE, PREFIX_LEN>>();
                 // SAFETY: Covered by safety doc on function
-                Ok(unsafe { op.call(NodePtr(ptr)) })
+                Ok(unsafe { op.call(NodePtr(ptr, PhantomData)) })
             },
             NodeType::Node48 => {
-                let ptr = self.0.to_ptr().cast::<InnerNode48<K, V, PREFIX_LEN>>();
+                let ptr = self.0.to_ptr().cast::<InnerNode48<SHAPE, PREFIX_LEN>>();
                 // SAFETY: Covered by safety doc on function
-                Ok(unsafe { op.call(NodePtr(ptr)) })
+                Ok(unsafe { op.call(NodePtr(ptr, PhantomData)) })
             },
             NodeType::Node256 => {
-                let ptr = self.0.to_ptr().cast::<InnerNode256<K, V, PREFIX_LEN>>();
+                let ptr = self.0.to_ptr().cast::<InnerNode256<SHAPE, PREFIX_LEN>>();
                 // SAFETY: Covered by safety doc on function
-                Ok(unsafe { op.call(NodePtr(ptr)) })
+                Ok(unsafe { op.call(NodePtr(ptr, PhantomData)) })
             },
             NodeType::Leaf => {
-                let ptr = self.0.to_ptr().cast::<LeafNode<K, V, PREFIX_LEN>>();
-                Err((NodePtr(ptr), op))
+                let ptr = self.0.to_ptr().cast::<LeafNode<SHAPE, PREFIX_LEN>>();
+                Err((NodePtr(ptr, PhantomData), op))
             },
         }
     }
@@ -298,21 +320,23 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
     pub unsafe fn inner_node_write_child(
         self,
         child_key_byte: u8,
-        new_child_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
-    ) -> Result<usize, NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> {
+        new_child_ptr: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+    ) -> Result<usize, NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>> {
         #[derive(Debug)]
-        struct Context<K, V, const PREFIX_LEN: usize> {
+        struct Context<SHAPE: Shape, const PREFIX_LEN: usize> {
             child_key_byte: u8,
-            new_child_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
+            new_child_ptr: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
         }
 
-        impl<K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for Context<K, V, PREFIX_LEN> {
+        impl<SHAPE: Shape, const PREFIX_LEN: usize> InnerNodeOp<SHAPE, PREFIX_LEN>
+            for Context<SHAPE, PREFIX_LEN>
+        {
             type Output = usize;
 
             #[inline]
-            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+            unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
                 self,
-                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+                inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
             ) -> Self::Output {
                 let Self {
                     child_key_byte,
@@ -356,19 +380,19 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
     pub unsafe fn inner_node_min_child(
         self,
     ) -> Result<
-        (u8, OpaqueNodePtr<K, V, PREFIX_LEN>),
-        NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+        (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>),
+        NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
     > {
         #[derive(Debug)]
         struct Op;
 
-        impl<K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for Op {
-            type Output = (u8, OpaqueNodePtr<K, V, PREFIX_LEN>);
+        impl<SHAPE: Shape, const PREFIX_LEN: usize> InnerNodeOp<SHAPE, PREFIX_LEN> for Op {
+            type Output = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>);
 
             #[inline]
-            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+            unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
                 self,
-                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+                inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
             ) -> Self::Output {
                 // SAFETY: The reference produced from the `as_ref` function is bounded to the
                 // unsafe block. The safety doc of the outer function (`inner_node_min_child`)
@@ -396,19 +420,19 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
     pub unsafe fn inner_node_max_child(
         self,
     ) -> Result<
-        (u8, OpaqueNodePtr<K, V, PREFIX_LEN>),
-        NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+        (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>),
+        NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>,
     > {
         #[derive(Debug)]
         struct Op;
 
-        impl<K, V, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN> for Op {
-            type Output = (u8, OpaqueNodePtr<K, V, PREFIX_LEN>);
+        impl<SHAPE: Shape, const PREFIX_LEN: usize> InnerNodeOp<SHAPE, PREFIX_LEN> for Op {
+            type Output = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>);
 
             #[inline]
-            unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+            unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
                 self,
-                inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+                inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
             ) -> Self::Output {
                 // SAFETY: The reference produced from the `as_ref` function is bounded to the
                 // unsafe block. The safety doc of the outer function (`inner_node_max_child`)
@@ -424,9 +448,11 @@ impl<K, V, const PREFIX_LEN: usize> OpaqueNodePtr<K, V, PREFIX_LEN> {
 
 /// A pointer to a [`Node`].
 #[repr(transparent)]
-pub struct NodePtr<const PREFIX_LEN: usize, N>(NonNull<N>);
+pub struct NodePtr<SHAPE: Shape, const PREFIX_LEN: usize, N>(NonNull<N>, PhantomData<SHAPE>);
 
-impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> NodePtr<PREFIX_LEN, N> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N: Node<SHAPE, PREFIX_LEN>>
+    NodePtr<SHAPE, PREFIX_LEN, N>
+{
     /// Create a safe pointer to a [`Node`].
     ///
     /// # Safety
@@ -435,7 +461,7 @@ impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> NodePtr<PREFIX_LEN, N> {
     pub unsafe fn new(ptr: *mut N) -> Self {
         // SAFETY: The safety requirements of this function match the
         // requirements of `NonNull::new_unchecked`.
-        unsafe { NodePtr(NonNull::new_unchecked(ptr)) }
+        unsafe { NodePtr(NonNull::new_unchecked(ptr), PhantomData) }
     }
 
     /// Allocate the given [`Node`] on the [`alloc::alloc::Global`] heap and
@@ -452,7 +478,7 @@ impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> NodePtr<PREFIX_LEN, N> {
             ptr.cast()
         };
 
-        NodePtr(ptr)
+        NodePtr(ptr, PhantomData)
     }
 
     /// Deallocate a [`Node`] object created with the
@@ -506,7 +532,7 @@ impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> NodePtr<PREFIX_LEN, N> {
     }
 
     /// Cast node pointer back to an opaque version, losing type information
-    pub fn to_opaque(self) -> OpaqueNodePtr<N::Key, N::Value, PREFIX_LEN> {
+    pub fn to_opaque(self) -> OpaqueNodePtr<SHAPE, PREFIX_LEN> {
         OpaqueNodePtr::new(self.0)
     }
 
@@ -556,17 +582,23 @@ impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> NodePtr<PREFIX_LEN, N> {
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize>
+    NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>
+{
     /// Returns a shared reference to the key and value of the pointed to
     /// [`LeafNode`].
     ///
     /// # Safety
+    ///
     /// You must enforce Rust’s aliasing rules, since the returned lifetime
     /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
     /// lifetime of the data. In particular, for the duration of this
     /// lifetime, the memory the pointer points to must not get mutated
     /// (except inside UnsafeCell).
-    pub unsafe fn as_key_value_ref<'a>(self) -> (&'a K, &'a V) {
+    pub unsafe fn as_key_value_ref<'a>(self) -> (&'a SHAPE::Key, &'a SHAPE::Value)
+    where
+        SHAPE: 'a,
+    {
         // SAFETY: Safety requirements are covered by the containing function.
         let leaf = unsafe { self.as_ref() };
 
@@ -577,12 +609,16 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// to [`LeafNode`].
     ///
     /// # Safety
+    ///
     /// You must enforce Rust’s aliasing rules, since the returned lifetime
     /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
     /// lifetime of the node. In particular, for the duration of this
     /// lifetime, the node the pointer points to must not get accessed (read
     /// or written) through any other pointer.
-    pub unsafe fn as_key_ref_value_mut<'a>(self) -> (&'a K, &'a mut V) {
+    pub unsafe fn as_key_ref_value_mut<'a>(self) -> (&'a SHAPE::Key, &'a mut SHAPE::Value)
+    where
+        SHAPE: 'a,
+    {
         // SAFETY: Safety requirements are covered by the containing function.
         let leaf = unsafe { self.as_mut() };
 
@@ -594,14 +630,15 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// to [`LeafNode`].
     ///
     /// # Safety
+    ///
     /// You must enforce Rust’s aliasing rules, since the returned lifetime
     /// `'a` is arbitrarily chosen and does not necessarily reflect the actual
     /// lifetime of the data. In particular, for the duration of this
     /// lifetime, the memory the pointer points to must not get mutated
     /// (except inside UnsafeCell).
-    pub unsafe fn as_key_ref<'a>(self) -> &'a K
+    pub unsafe fn as_key_ref<'a>(self) -> &'a SHAPE::Key
     where
-        V: 'a,
+        SHAPE: 'a,
     {
         // SAFETY: Safety requirements are covered by the containing function.
         let leaf = unsafe { self.as_ref() };
@@ -618,10 +655,9 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// lifetime of the data. In particular, for the duration of this
     /// lifetime, the memory the pointer points to must not get mutated
     /// (except inside UnsafeCell).
-    pub unsafe fn as_value_ref<'a>(self) -> &'a V
+    pub unsafe fn as_value_ref<'a>(self) -> &'a SHAPE::Value
     where
-        K: 'a,
-        V: 'a,
+        SHAPE: 'a,
     {
         // SAFETY: Safety requirements are covered by the containing function.
         let leaf = unsafe { self.as_ref() };
@@ -638,10 +674,9 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     /// lifetime of the node. In particular, for the duration of this
     /// lifetime, the node the pointer points to must not get accessed (read
     /// or written) through any other pointer.
-    pub unsafe fn as_value_mut<'a>(self) -> &'a mut V
+    pub unsafe fn as_value_mut<'a>(self) -> &'a mut SHAPE::Value
     where
-        K: 'a,
-        V: 'a,
+        SHAPE: 'a,
     {
         // SAFETY: Safety requirements are covered by the containing function.
         let leaf = unsafe { self.as_mut() };
@@ -650,14 +685,16 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
     }
 }
 
-impl<const PREFIX_LEN: usize, N> Clone for NodePtr<PREFIX_LEN, N> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N> Clone for NodePtr<SHAPE, PREFIX_LEN, N> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<const PREFIX_LEN: usize, N> Copy for NodePtr<PREFIX_LEN, N> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N> Copy for NodePtr<SHAPE, PREFIX_LEN, N> {}
 
-impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> From<&mut N> for NodePtr<PREFIX_LEN, N> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N: Node<SHAPE, PREFIX_LEN>> From<&mut N>
+    for NodePtr<SHAPE, PREFIX_LEN, N>
+{
     fn from(node_ref: &mut N) -> Self {
         // SAFETY: Pointer is non-null, aligned, and pointing to a valid instance of N
         // because it was constructed from a mutable reference.
@@ -665,50 +702,30 @@ impl<const PREFIX_LEN: usize, N: Node<PREFIX_LEN>> From<&mut N> for NodePtr<PREF
     }
 }
 
-impl<const PREFIX_LEN: usize, N> PartialEq for NodePtr<PREFIX_LEN, N> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N> PartialEq for NodePtr<SHAPE, PREFIX_LEN, N> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
 }
 
-impl<const PREFIX_LEN: usize, N> Eq for NodePtr<PREFIX_LEN, N> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N> Eq for NodePtr<SHAPE, PREFIX_LEN, N> {}
 
-impl<const PREFIX_LEN: usize, N> fmt::Debug for NodePtr<PREFIX_LEN, N> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N> fmt::Debug for NodePtr<SHAPE, PREFIX_LEN, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("NodePtr").field(&self.0).finish()
     }
 }
 
-impl<const PREFIX_LEN: usize, N> fmt::Pointer for NodePtr<PREFIX_LEN, N> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize, N> fmt::Pointer for NodePtr<SHAPE, PREFIX_LEN, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Pointer::fmt(&self.0, f)
     }
 }
 
-pub(crate) mod private {
-    /// This trait is used to seal other traits, such that they cannot be
-    /// implemented outside of the crate.
-    pub trait Sealed {}
-
-    impl<K, V, const PREFIX_LEN: usize> Sealed for super::InnerNode4<K, V, PREFIX_LEN> {}
-    impl<K, V, const PREFIX_LEN: usize> Sealed for super::InnerNode16<K, V, PREFIX_LEN> {}
-    impl<K, V, const PREFIX_LEN: usize> Sealed for super::InnerNode48<K, V, PREFIX_LEN> {}
-    impl<K, V, const PREFIX_LEN: usize> Sealed for super::InnerNode256<K, V, PREFIX_LEN> {}
-    impl<K, V, const PREFIX_LEN: usize> Sealed for super::LeafNode<K, V, PREFIX_LEN> {}
-}
-
 /// All nodes which contain a runtime tag that validates their type.
-pub trait Node<const PREFIX_LEN: usize>: private::Sealed {
-    // TODO: See if possible to remove PREFIX_LEN generic from this trait
-
+pub trait Node<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// The runtime type of the node.
     const TYPE: NodeType;
-
-    /// The key type carried by the leaf nodes
-    type Key;
-
-    /// The value type carried by the leaf nodes
-    type Value;
 }
 
 /// This struct represents a successful match against a prefix using either the
@@ -734,24 +751,24 @@ pub struct AttemptOptimisticPrefixMatch {
 
 /// Represents a prefix mismatch when looking at the entire prefix, including in
 /// cases where it is read from a child leaf node.
-pub struct ExplicitMismatch<K, V, const PREFIX_LEN: usize> {
+pub struct ExplicitMismatch<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// How many bytes were matched
     pub matched_bytes: usize,
     /// Value of the byte that made it not match
     pub prefix_byte: u8,
     /// Pointer to the leaf if the prefix was reconstructed
-    pub leaf_ptr: OptionalLeafPtr<K, V, PREFIX_LEN>,
+    pub leaf_ptr: OptionalLeafPtr<SHAPE, PREFIX_LEN>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> Clone for ExplicitMismatch<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Clone for ExplicitMismatch<SHAPE, PREFIX_LEN> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Copy for ExplicitMismatch<K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Copy for ExplicitMismatch<SHAPE, PREFIX_LEN> {}
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for ExplicitMismatch<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for ExplicitMismatch<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Mismatch")
             .field("matched_bytes", &self.matched_bytes)
@@ -797,17 +814,17 @@ pub struct OptimisticMismatch {
 ///
 /// All structures that implement this trait must be `repr(C)` and have a
 /// [`Header`] as the first field of the struct.
-pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
-    Node<PREFIX_LEN> + Sized + fmt::Debug + Visitable<Self::Key, Self::Value, PREFIX_LEN>
+pub unsafe trait InnerNode<SHAPE: Shape, const PREFIX_LEN: usize>:
+    Node<SHAPE, PREFIX_LEN> + Sized + fmt::Debug + Visitable<SHAPE, PREFIX_LEN>
 {
     /// The type of the next larger node type.
-    type GrownNode: InnerNode<PREFIX_LEN, Key = Self::Key, Value = Self::Value>;
+    type GrownNode: InnerNode<SHAPE, PREFIX_LEN>;
 
     /// The type of the next smaller node type.
-    type ShrunkNode: InnerNode<PREFIX_LEN, Key = Self::Key, Value = Self::Value>;
+    type ShrunkNode: InnerNode<SHAPE, PREFIX_LEN>;
 
     /// The type of the iterator over all children of the inner node
-    type Iter<'a>: Iterator<Item = (u8, OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>)>
+    type Iter<'a>: Iterator<Item = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>
         + DoubleEndedIterator
         + FusedIterator
     where
@@ -839,10 +856,7 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
 
     /// Search through this node for a child node that corresponds to the given
     /// key fragment.
-    fn lookup_child(
-        &self,
-        key_fragment: u8,
-    ) -> Option<OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>>;
+    fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>;
 
     /// Write a child pointer with key fragment to this inner node.
     ///
@@ -851,20 +865,13 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
     ///
     /// # Panics
     /// Panics when the node is full.
-    fn write_child(
-        &mut self,
-        key_fragment: u8,
-        child_pointer: OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>,
-    );
+    fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<SHAPE, PREFIX_LEN>);
 
     /// Attempt to remove a child pointer at the key fragment from this inner
     /// node.
     ///
     /// If the key fragment does not exist in this node, return `None`.
-    fn remove_child(
-        &mut self,
-        key_fragment: u8,
-    ) -> Option<OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>>;
+    fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>;
 
     /// Grow this node into the next larger class, copying over children and
     /// prefix information.
@@ -892,8 +899,7 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
     fn range(
         &self,
         bound: impl RangeBounds<u8>,
-    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>)>
-           + FusedIterator;
+    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)> + FusedIterator;
 
     /// Test the given key against the inner node header prefix by checking that
     /// the key length is greater than or equal to the length of the header
@@ -990,9 +996,9 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
         &self,
         key: &[u8],
         current_depth: usize,
-    ) -> Result<PrefixMatch, ExplicitMismatch<Self::Key, Self::Value, PREFIX_LEN>>
+    ) -> Result<PrefixMatch, ExplicitMismatch<SHAPE, PREFIX_LEN>>
     where
-        Self::Key: AsBytes,
+        SHAPE::Key: AsBytes,
     {
         unsafe {
             // SAFETY: Since we are iterating the key and prefixes, we
@@ -1024,12 +1030,10 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
     /// Read the prefix as a whole, by reconstructing it if necessary from a
     /// leaf
     #[inline]
-    fn read_full_prefix(
-        &self,
-        current_depth: usize,
-    ) -> NodePrefix<'_, Self::Key, Self::Value, PREFIX_LEN>
+    fn read_full_prefix<'a>(&'a self, current_depth: usize) -> NodePrefix<'a, SHAPE, PREFIX_LEN>
     where
-        Self::Key: AsBytes,
+        SHAPE: 'a,
+        SHAPE::Key: AsBytes,
     {
         self.header().inner_read_full_prefix(self, current_depth)
     }
@@ -1041,7 +1045,7 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
     /// have collapsed) so in this way we can avoid the [`Option`]. This is safe
     /// because if we had no children this current node should have been
     /// deleted.
-    fn min(&self) -> (u8, OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>);
+    fn min(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>);
 
     /// Returns the maximum child pointer from this node and it's key
     ///
@@ -1050,34 +1054,48 @@ pub unsafe trait InnerNode<const PREFIX_LEN: usize>:
     /// have collapsed) so in this way we can avoid the [`Option`]. This is safe
     /// because if we had, no children this current node should have been
     /// deleted.
-    fn max(&self) -> (u8, OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>);
+    fn max(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>);
 }
 
 /// This type alias represents an optional pointer to a leaf node.
-pub(crate) type OptionalLeafPtr<K, V, const PREFIX_LEN: usize> =
-    Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>>;
+pub(crate) type OptionalLeafPtr<SHAPE: Shape, const PREFIX_LEN: usize> =
+    Option<NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>>;
 
 /// Node that contains a single leaf value.
-#[derive(Debug)]
 #[repr(align(8))]
-pub struct LeafNode<K, V, const PREFIX_LEN: usize> {
+pub struct LeafNode<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// The leaf value.
-    value: V,
+    value: SHAPE::Value,
     /// The full key that the `value` was stored with.
-    key: K,
+    key: SHAPE::Key,
 
     /// Pointer to the previous leaf node in the trie. If the value is `None`,
     /// then this is the first leaf.
-    pub(crate) previous: OptionalLeafPtr<K, V, PREFIX_LEN>,
+    pub(crate) previous: OptionalLeafPtr<SHAPE, PREFIX_LEN>,
 
     /// Pointer to the next leaf node in the trie. If the value is `None`,
     /// then this is the last leaf.
-    pub(crate) next: OptionalLeafPtr<K, V, PREFIX_LEN>,
+    pub(crate) next: OptionalLeafPtr<SHAPE, PREFIX_LEN>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> LeafNode<K, V, PREFIX_LEN>
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for LeafNode<SHAPE, PREFIX_LEN>
 where
-    K: AsBytes,
+    SHAPE::Key: fmt::Debug,
+    SHAPE::Value: fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LeafNode")
+            .field("value", &self.value)
+            .field("key", &self.key)
+            .field("previous", &self.previous)
+            .field("next", &self.next)
+            .finish()
+    }
+}
+
+impl<SHAPE: Shape, const PREFIX_LEN: usize> LeafNode<SHAPE, PREFIX_LEN>
+where
+    SHAPE::Key: AsBytes,
 {
     /// Insert the leaf node pointed to by `this_ptr` into the linked list that
     /// `previous_sibling_ptr` belongs to, placing the "this" leaf node after
@@ -1089,8 +1107,8 @@ where
     /// or reading the `this_ptr` leaf node, the `previous_sibling_ptr` leaf
     /// node, and the sibling leaf node of `previous_sibling_ptr`.
     pub unsafe fn insert_after(
-        this_ptr: NodePtr<PREFIX_LEN, Self>,
-        previous_sibling_ptr: NodePtr<PREFIX_LEN, Self>,
+        this_ptr: NodePtr<SHAPE, PREFIX_LEN, Self>,
+        previous_sibling_ptr: NodePtr<SHAPE, PREFIX_LEN, Self>,
     ) {
         // SAFETY: Covered by safety doc of this function
         let (this, previous_sibling) =
@@ -1132,8 +1150,8 @@ where
     /// or reading the `this_ptr` leaf node, the `next_sibling_ptr` leaf
     /// node, and the sibling leaf node of `next_sibling_ptr`.
     pub unsafe fn insert_before(
-        this_ptr: NodePtr<PREFIX_LEN, Self>,
-        next_sibling_ptr: NodePtr<PREFIX_LEN, Self>,
+        this_ptr: NodePtr<SHAPE, PREFIX_LEN, Self>,
+        next_sibling_ptr: NodePtr<SHAPE, PREFIX_LEN, Self>,
     ) {
         // SAFETY: Covered by safety doc of this function
         let (this, next_sibling) = unsafe { (this_ptr.as_mut(), next_sibling_ptr.as_mut()) };
@@ -1178,7 +1196,7 @@ where
     /// or reading the `this_ptr` leaf node and the sibling leaf nodes of the
     /// `old_leaf`.
     pub unsafe fn replace(
-        this_ptr: NodePtr<PREFIX_LEN, Self>,
+        this_ptr: NodePtr<SHAPE, PREFIX_LEN, Self>,
         old_leaf: &mut Self,
         bytes_should_match: bool,
     ) {
@@ -1223,9 +1241,9 @@ where
     }
 }
 
-impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> LeafNode<SHAPE, PREFIX_LEN> {
     /// Create a new leaf node with the given value and no siblings.
-    pub fn with_no_siblings(key: K, value: V) -> Self {
+    pub fn with_no_siblings(key: SHAPE::Key, value: SHAPE::Value) -> Self {
         LeafNode {
             value,
             key,
@@ -1235,41 +1253,41 @@ impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
     }
 
     /// Returns a shared reference to the key contained by this leaf node
-    pub fn key_ref(&self) -> &K {
+    pub fn key_ref(&self) -> &SHAPE::Key {
         &self.key
     }
 
     /// Returns a shared reference to the value contained by this leaf node
-    pub fn value_ref(&self) -> &V {
+    pub fn value_ref(&self) -> &SHAPE::Value {
         &self.value
     }
 
     /// Returns a mutable reference to the value contained by this leaf node
-    pub fn value_mut(&mut self) -> &mut V {
+    pub fn value_mut(&mut self) -> &mut SHAPE::Value {
         &mut self.value
     }
 
     /// Return shared references to the key and value contained by this leaf
     /// node
-    pub fn entry_ref(&self) -> (&K, &V) {
+    pub fn entry_ref(&self) -> (&SHAPE::Key, &SHAPE::Value) {
         (&self.key, &self.value)
     }
 
     /// Return mutable references to the key and value contained by this leaf
     /// node
-    pub fn entry_mut(&mut self) -> (&mut K, &mut V) {
+    pub fn entry_mut(&mut self) -> (&mut SHAPE::Key, &mut SHAPE::Value) {
         (&mut self.key, &mut self.value)
     }
 
     /// Consume the leaf node and return a tuple of the key and value
-    pub fn into_entry(self) -> (K, V) {
+    pub fn into_entry(self) -> (SHAPE::Key, SHAPE::Value) {
         (self.key, self.value)
     }
 
     /// Check that the provided full key is the same one as the stored key.
     pub fn matches_full_key(&self, possible_key: &[u8]) -> bool
     where
-        K: AsBytes,
+        SHAPE::Key: AsBytes,
     {
         self.key.as_bytes().eq(possible_key)
     }
@@ -1277,7 +1295,7 @@ impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
     /// Check that the key starts with the given slice.
     pub fn starts_with(&self, key: &[u8]) -> bool
     where
-        K: AsBytes,
+        SHAPE::Key: AsBytes,
     {
         self.key.as_bytes().starts_with(key)
     }
@@ -1288,7 +1306,7 @@ impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
     ///
     /// This function requires that no other operation is concurrently modifying
     /// or reading the `this_ptr` leaf node and its sibling leaf nodes.
-    pub unsafe fn remove_self(this_ptr: NodePtr<PREFIX_LEN, Self>) {
+    pub unsafe fn remove_self(this_ptr: NodePtr<SHAPE, PREFIX_LEN, Self>) {
         // SAFETY: Covered by safety doc of this function
         let this = unsafe { this_ptr.as_mut() };
 
@@ -1312,8 +1330,8 @@ impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
     /// Create a copy of this leaf node with the sibling references removed.
     pub fn clone_without_siblings(&self) -> Self
     where
-        K: Clone,
-        V: Clone,
+        SHAPE::Key: Clone,
+        SHAPE::Value: Clone,
     {
         Self {
             value: self.value.clone(),
@@ -1326,10 +1344,9 @@ impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
     }
 }
 
-impl<const PREFIX_LEN: usize, K, V> Node<PREFIX_LEN> for LeafNode<K, V, PREFIX_LEN> {
-    type Key = K;
-    type Value = V;
-
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Node<SHAPE, PREFIX_LEN>
+    for LeafNode<SHAPE, PREFIX_LEN>
+{
     const TYPE: NodeType = NodeType::Leaf;
 }
 
@@ -1337,7 +1354,7 @@ impl<const PREFIX_LEN: usize, K, V> Node<PREFIX_LEN> for LeafNode<K, V, PREFIX_L
 ///
 /// Each variant contains information that is useful when inserting or deleting
 /// a leaf at the implied location.
-pub enum TreePath<K, V, const PREFIX_LEN: usize> {
+pub enum TreePath<SHAPE, const PREFIX_LEN: usize> {
     /// This variant indicates a tree with only a single leaf node as root.
     ///
     /// It has no grandparent or parent node.
@@ -1348,7 +1365,7 @@ pub enum TreePath<K, V, const PREFIX_LEN: usize> {
     /// The leaf has no grandparent node.
     ChildOfRoot {
         /// A pointer to the root node of the tree.
-        parent: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        parent: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
         /// The key byte which selects the leaf node when used as lookup in
         /// the root parent.
         child_key_byte: u8,
@@ -1357,27 +1374,27 @@ pub enum TreePath<K, V, const PREFIX_LEN: usize> {
     /// parent and a grandparent node.
     Normal {
         /// A pointer to the grandparent node.
-        grandparent: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        grandparent: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
         /// The key byte which selects the parent node when used as lookup in
         /// the grandparent.
         parent_key_byte: u8,
         /// A pointer to the parent node.
-        parent: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        parent: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
         /// The key byte which selects the leaf node when used as lookup in
         /// the parent.
         child_key_byte: u8,
     },
 }
 
-impl<K, V, const PREFIX_LEN: usize> Copy for TreePath<K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Copy for TreePath<SHAPE, PREFIX_LEN> {}
 
-impl<K, V, const PREFIX_LEN: usize> Clone for TreePath<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Clone for TreePath<SHAPE, PREFIX_LEN> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for TreePath<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for TreePath<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Root => write!(f, "Root"),
@@ -1408,12 +1425,12 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for TreePath<K, V, PREFIX_LEN> {
 /// This type is used to track the parent and grandparent when searching down
 /// the tree.
 #[derive(Debug)]
-pub struct TreePathSearch<K, V, const PREFIX_LEN: usize> {
-    current_grandparent: Option<(OpaqueNodePtr<K, V, PREFIX_LEN>, u8)>,
-    current_parent: Option<(OpaqueNodePtr<K, V, PREFIX_LEN>, u8)>,
+pub struct TreePathSearch<SHAPE: Shape, const PREFIX_LEN: usize> {
+    current_grandparent: Option<(OpaqueNodePtr<SHAPE, PREFIX_LEN>, u8)>,
+    current_parent: Option<(OpaqueNodePtr<SHAPE, PREFIX_LEN>, u8)>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> Default for TreePathSearch<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Default for TreePathSearch<SHAPE, PREFIX_LEN> {
     fn default() -> Self {
         Self {
             current_grandparent: None,
@@ -1422,17 +1439,17 @@ impl<K, V, const PREFIX_LEN: usize> Default for TreePathSearch<K, V, PREFIX_LEN>
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> TreePathSearch<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> TreePathSearch<SHAPE, PREFIX_LEN> {
     /// Register that the search procedure passed an inner node, and update the
     /// current parent and grandparent.
-    pub fn visit_inner_node(&mut self, inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>, key_byte: u8) {
+    pub fn visit_inner_node(&mut self, inner_node: OpaqueNodePtr<SHAPE, PREFIX_LEN>, key_byte: u8) {
         self.current_grandparent = self.current_parent;
         self.current_parent = Some((inner_node, key_byte));
     }
 
     /// Complete the tree search and return a [`TreePath`] which has the parent
     /// + grandparent information.
-    pub fn finish(self) -> TreePath<K, V, PREFIX_LEN> {
+    pub fn finish(self) -> TreePath<SHAPE, PREFIX_LEN> {
         match (self.current_grandparent, self.current_parent) {
             (None, None) => TreePath::Root,
             (None, Some((parent, child_key_byte))) => TreePath::ChildOfRoot {
@@ -1458,7 +1475,7 @@ impl<K, V, const PREFIX_LEN: usize> TreePathSearch<K, V, PREFIX_LEN> {
 ///
 /// The operation is expressed as a trait so that it can be generic over all
 /// types of `InnerNode`.
-pub trait InnerNodeOp<K, V, const PREFIX_LEN: usize> {
+pub trait InnerNodeOp<SHAPE: Shape, const PREFIX_LEN: usize> {
     /// The output of the operation.
     type Output;
 
@@ -1470,9 +1487,9 @@ pub trait InnerNodeOp<K, V, const PREFIX_LEN: usize> {
     /// Any caller of this method must pass the safety requirements up to a
     /// point where the concrete (implementing) type of `InnerNodeOp` is known
     /// to correctly discharge the safety invariants.
-    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+    unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
         self,
-        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+        inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
     ) -> Self::Output;
 }
 

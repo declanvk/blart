@@ -5,7 +5,7 @@ use std::{
 
 use crate::{
     allocator::Allocator,
-    raw::{InnerNode, NodeType, OpaqueNodePtr},
+    raw::{InnerNode, NodeType, OpaqueNodePtr, Shape},
     visitor::{Visitable, Visitor},
     AsBytes, TreeMap,
 };
@@ -71,9 +71,9 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
     /// # Safety
     ///  - For the duration of this function, the given node and all its
     ///    children nodes must not get mutated.
-    pub(crate) unsafe fn print_tree<const PREFIX_LEN: usize>(
+    pub(crate) unsafe fn print_tree<SHAPE: Shape<Key = K, Value = V>, const PREFIX_LEN: usize>(
         output: O,
-        tree: &OpaqueNodePtr<K, V, PREFIX_LEN>,
+        tree: &OpaqueNodePtr<SHAPE, PREFIX_LEN>,
         settings: DotPrinterSettings,
         key_fmt: fn(&K, &mut fmt::Formatter<'_>) -> fmt::Result,
         value_fmt: fn(&V, &mut fmt::Formatter<'_>) -> fmt::Result,
@@ -106,9 +106,12 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
         new_id
     }
 
-    fn write_inner_node<N, const PREFIX_LEN: usize>(&mut self, inner_node: &N) -> io::Result<usize>
+    fn write_inner_node<SHAPE: Shape<Key = K, Value = V>, N, const PREFIX_LEN: usize>(
+        &mut self,
+        inner_node: &N,
+    ) -> io::Result<usize>
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+        N: InnerNode<SHAPE, PREFIX_LEN>,
     {
         let header = inner_node.header();
         let node_id = self.get_id();
@@ -161,7 +164,8 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
     }
 }
 
-impl<K, V, O, const PREFIX_LEN: usize> Visitor<K, V, PREFIX_LEN> for DotPrinter<O, K, V>
+impl<SHAPE: Shape, O, const PREFIX_LEN: usize> Visitor<SHAPE, PREFIX_LEN>
+    for DotPrinter<O, SHAPE::Key, SHAPE::Value>
 where
     O: Write,
 {
@@ -175,23 +179,23 @@ where
         unimplemented!("this visitor should never combine outputs")
     }
 
-    fn visit_node4(&mut self, t: &super::InnerNode4<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node4(&mut self, t: &super::InnerNode4<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.write_inner_node(t)
     }
 
-    fn visit_node16(&mut self, t: &super::InnerNode16<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node16(&mut self, t: &super::InnerNode16<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.write_inner_node(t)
     }
 
-    fn visit_node48(&mut self, t: &super::InnerNode48<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node48(&mut self, t: &super::InnerNode48<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.write_inner_node(t)
     }
 
-    fn visit_node256(&mut self, t: &super::InnerNode256<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_node256(&mut self, t: &super::InnerNode256<SHAPE, PREFIX_LEN>) -> Self::Output {
         self.write_inner_node(t)
     }
 
-    fn visit_leaf(&mut self, t: &super::LeafNode<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_leaf(&mut self, t: &super::LeafNode<SHAPE, PREFIX_LEN>) -> Self::Output {
         let key = OverrideDisplay {
             value: t.key_ref(),
             fmt_fn: self.key_fmt,

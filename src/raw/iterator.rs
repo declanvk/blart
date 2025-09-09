@@ -1,23 +1,25 @@
 use core::fmt;
 
 use super::{LeafNode, NodePtr};
+use crate::raw::Shape;
 
-type LeafPtr<K, V, const PREFIX_LEN: usize> = NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>;
+type LeafPtr<SHAPE: Shape, const PREFIX_LEN: usize> =
+    NodePtr<SHAPE, PREFIX_LEN, LeafNode<SHAPE, PREFIX_LEN>>;
 
-struct RawIteratorInner<K, V, const PREFIX_LEN: usize> {
-    start: LeafPtr<K, V, PREFIX_LEN>,
-    end: LeafPtr<K, V, PREFIX_LEN>,
+struct RawIteratorInner<SHAPE: Shape, const PREFIX_LEN: usize> {
+    start: LeafPtr<SHAPE, PREFIX_LEN>,
+    end: LeafPtr<SHAPE, PREFIX_LEN>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> Copy for RawIteratorInner<K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Copy for RawIteratorInner<SHAPE, PREFIX_LEN> {}
 
-impl<K, V, const PREFIX_LEN: usize> Clone for RawIteratorInner<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Clone for RawIteratorInner<SHAPE, PREFIX_LEN> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for RawIteratorInner<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for RawIteratorInner<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RawIteratorInner")
             .field("start", &self.start)
@@ -31,19 +33,19 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for RawIteratorInner<K, V, PREFIX
 /// This struct does not actually implement the [`Iterator`] interface because
 /// there are additional safety invariants on the [`next`][Self::next] and
 /// [`next_back`][Self::next_back] functions.
-pub struct RawIterator<K, V, const PREFIX_LEN: usize> {
-    state: Option<RawIteratorInner<K, V, PREFIX_LEN>>,
+pub struct RawIterator<SHAPE: Shape, const PREFIX_LEN: usize> {
+    state: Option<RawIteratorInner<SHAPE, PREFIX_LEN>>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> Copy for RawIterator<K, V, PREFIX_LEN> {}
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Copy for RawIterator<SHAPE, PREFIX_LEN> {}
 
-impl<K, V, const PREFIX_LEN: usize> Clone for RawIterator<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Clone for RawIterator<SHAPE, PREFIX_LEN> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for RawIterator<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> fmt::Debug for RawIterator<SHAPE, PREFIX_LEN> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RawIterator")
             .field("state", &self.state)
@@ -51,13 +53,13 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for RawIterator<K, V, PREFIX_LEN>
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> RawIterator<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> RawIterator<SHAPE, PREFIX_LEN> {
     /// Create a new [`RawIterator`] with the given starting and ending
     /// pointers.
     ///
     /// # Safety
     /// `start` must be before or equal to `end` in the linked list order.
-    pub unsafe fn new(start: LeafPtr<K, V, PREFIX_LEN>, end: LeafPtr<K, V, PREFIX_LEN>) -> Self {
+    pub unsafe fn new(start: LeafPtr<SHAPE, PREFIX_LEN>, end: LeafPtr<SHAPE, PREFIX_LEN>) -> Self {
         Self {
             state: Some(RawIteratorInner { start, end }),
         }
@@ -76,7 +78,7 @@ impl<K, V, const PREFIX_LEN: usize> RawIterator<K, V, PREFIX_LEN> {
     ///
     /// This function must not be called concurrently with any modification on
     /// the tree since it will use shared references on the leaves.
-    pub unsafe fn next(&mut self) -> Option<LeafPtr<K, V, PREFIX_LEN>> {
+    pub unsafe fn next(&mut self) -> Option<LeafPtr<SHAPE, PREFIX_LEN>> {
         match &mut self.state {
             None => None,
             Some(RawIteratorInner { start, end }) => {
@@ -110,7 +112,7 @@ impl<K, V, const PREFIX_LEN: usize> RawIterator<K, V, PREFIX_LEN> {
     ///
     /// This function must not be called concurrently with any modification on
     /// the tree since it will use shared references on the leaves.
-    pub unsafe fn next_back(&mut self) -> Option<LeafPtr<K, V, PREFIX_LEN>> {
+    pub unsafe fn next_back(&mut self) -> Option<LeafPtr<SHAPE, PREFIX_LEN>> {
         match &mut self.state {
             None => None,
             Some(RawIteratorInner { start, end }) => {

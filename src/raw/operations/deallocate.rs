@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::{
     allocator::Allocator,
-    raw::{InnerNode, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr, RawIterator},
+    raw::{InnerNode, InnerNodeOp, LeafNode, NodePtr, OpaqueNodePtr, RawIterator, Shape},
 };
 
 /// Deallocate all the leaf nodes in the linked list starting that are within
@@ -16,8 +16,8 @@ use crate::{
 ///    tree, otherwise it could result in a use-after-free.
 ///  - `alloc` must be the same allocator which was used to allocate all the
 ///    leaves of the tree.
-pub unsafe fn deallocate_leaves<K, V, const PREFIX_LEN: usize, A: Allocator>(
-    mut leaf_range: RawIterator<K, V, PREFIX_LEN>,
+pub unsafe fn deallocate_leaves<SHAPE: Shape, const PREFIX_LEN: usize, A: Allocator>(
+    mut leaf_range: RawIterator<SHAPE, PREFIX_LEN>,
     alloc: &A,
 ) {
     // SAFETY: Covered by function safety doc
@@ -37,16 +37,18 @@ pub unsafe fn deallocate_leaves<K, V, const PREFIX_LEN: usize, A: Allocator>(
 ///    tree, otherwise it could result in a use-after-free.
 ///  - `alloc` must be the same allocator which was used to allocate all the
 ///    inner nodes of the tree.
-pub unsafe fn deallocate_tree_non_leaves<K, V, const PREFIX_LEN: usize, A: Allocator>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+pub unsafe fn deallocate_tree_non_leaves<SHAPE: Shape, const PREFIX_LEN: usize, A: Allocator>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     alloc: &A,
 ) {
     #[inline]
-    fn not_leaf<K, V, const PREFIX_LEN: usize>(node: &OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool {
-        !node.is::<LeafNode<K, V, PREFIX_LEN>>()
+    fn not_leaf<SHAPE: Shape, const PREFIX_LEN: usize>(
+        node: &OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+    ) -> bool {
+        !node.is::<LeafNode<SHAPE, PREFIX_LEN>>()
     }
 
-    if root.is::<LeafNode<K, V, PREFIX_LEN>>() {
+    if root.is::<LeafNode<SHAPE, PREFIX_LEN>>() {
         return;
     }
 
@@ -80,12 +82,14 @@ pub unsafe fn deallocate_tree_non_leaves<K, V, const PREFIX_LEN: usize, A: Alloc
 ///    tree, otherwise it could result in a use-after-free.
 ///  - `alloc` must be the same allocator which was used to allocate all the
 ///    nodes of the tree.
-pub unsafe fn deallocate_tree<K, V, const PREFIX_LEN: usize, A: Allocator>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+pub unsafe fn deallocate_tree<SHAPE: Shape, const PREFIX_LEN: usize, A: Allocator>(
+    root: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     alloc: &A,
 ) -> usize {
     #[inline]
-    fn accept_all<K, V, const PREFIX_LEN: usize>(_: &OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool {
+    fn accept_all<SHAPE: Shape, const PREFIX_LEN: usize>(
+        _: &OpaqueNodePtr<SHAPE, PREFIX_LEN>,
+    ) -> bool {
         true
     }
 
@@ -114,14 +118,14 @@ pub unsafe fn deallocate_tree<K, V, const PREFIX_LEN: usize, A: Allocator>(
 
 /// See [`DeallocateInnerNode::call`] (see the concrete impl docs, not the trait method docs, needs [rust#74563](https://github.com/rust-lang/rust/issues/74563)).
 #[derive(Debug)]
-struct DeallocateInnerNode<'a, K, V, A, const PREFIX_LEN: usize> {
-    stack: &'a mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-    filter_children: for<'b> fn(&'b OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool,
+struct DeallocateInnerNode<'a, SHAPE: Shape, const PREFIX_LEN: usize, A> {
+    stack: &'a mut Vec<OpaqueNodePtr<SHAPE, PREFIX_LEN>>,
+    filter_children: for<'b> fn(&'b OpaqueNodePtr<SHAPE, PREFIX_LEN>) -> bool,
     alloc: &'a A,
 }
 
-impl<'a, K, V, A, const PREFIX_LEN: usize> InnerNodeOp<K, V, PREFIX_LEN>
-    for DeallocateInnerNode<'a, K, V, A, PREFIX_LEN>
+impl<'a, SHAPE: Shape, const PREFIX_LEN: usize, A> InnerNodeOp<SHAPE, PREFIX_LEN>
+    for DeallocateInnerNode<'a, SHAPE, PREFIX_LEN, A>
 where
     A: Allocator,
 {
@@ -136,9 +140,9 @@ where
     ///  - This function cannot be called concurrently with any read of
     ///    modification of the trie.
     #[inline]
-    unsafe fn call<N: InnerNode<PREFIX_LEN, Key = K, Value = V>>(
+    unsafe fn call<N: InnerNode<SHAPE, PREFIX_LEN>>(
         self,
-        inner_node_ptr: NodePtr<PREFIX_LEN, N>,
+        inner_node_ptr: NodePtr<SHAPE, PREFIX_LEN, N>,
     ) -> Self::Output {
         let Self {
             stack,

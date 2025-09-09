@@ -12,7 +12,9 @@ use core::{
 };
 
 use crate::{
-    raw::{Header, InnerNode, InnerNode48, Node, NodeType, OpaqueNodePtr, RestrictedNodeIndex},
+    raw::{
+        Header, InnerNode, InnerNode48, Node, NodeType, OpaqueNodePtr, RestrictedNodeIndex, Shape,
+    },
     rust_nightly_apis::maybe_uninit_slice_assume_init_ref,
 };
 
@@ -39,7 +41,7 @@ trait SearchInnerNodeCompressed {
 /// Node type that has a compact representation for key bytes and children
 /// pointers.
 #[repr(C, align(8))]
-pub struct InnerNodeCompressed<K, V, const PREFIX_LEN: usize, const SIZE: usize> {
+pub struct InnerNodeCompressed<SHAPE: Shape, const PREFIX_LEN: usize, const SIZE: usize> {
     /// The common node fields.
     pub header: Header<PREFIX_LEN>,
     /// An array that contains single key bytes in the same index as the
@@ -52,11 +54,11 @@ pub struct InnerNodeCompressed<K, V, const PREFIX_LEN: usize, const SIZE: usize>
     ///
     /// This array will only be initialized for the first `header.num_children`
     /// values.
-    pub child_pointers: [MaybeUninit<OpaqueNodePtr<K, V, PREFIX_LEN>>; SIZE],
+    pub child_pointers: [MaybeUninit<OpaqueNodePtr<SHAPE, PREFIX_LEN>>; SIZE],
 }
 
-impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> Clone
-    for InnerNodeCompressed<K, V, PREFIX_LEN, SIZE>
+impl<SHAPE: Shape, const PREFIX_LEN: usize, const SIZE: usize> Clone
+    for InnerNodeCompressed<SHAPE, PREFIX_LEN, SIZE>
 {
     fn clone(&self) -> Self {
         Self {
@@ -67,8 +69,8 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> Clone
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> fmt::Debug
-    for InnerNodeCompressed<K, V, PREFIX_LEN, SIZE>
+impl<SHAPE: Shape, const PREFIX_LEN: usize, const SIZE: usize> fmt::Debug
+    for InnerNodeCompressed<SHAPE, PREFIX_LEN, SIZE>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (keys, child_pointers) = self.initialized_portion();
@@ -82,12 +84,14 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> fmt::Debug
 }
 
 /// Iterator type for an [`InnerNodeCompressed`]
-pub type InnerNodeCompressedIter<'a, K, V, const PREFIX_LEN: usize> =
-    Zip<Copied<Iter<'a, u8>>, Copied<Iter<'a, OpaqueNodePtr<K, V, PREFIX_LEN>>>>;
+pub type InnerNodeCompressedIter<'a, SHAPE: Shape, const PREFIX_LEN: usize> =
+    Zip<Copied<Iter<'a, u8>>, Copied<Iter<'a, OpaqueNodePtr<SHAPE, PREFIX_LEN>>>>;
 
-impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V, PREFIX_LEN, SIZE> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize, const SIZE: usize>
+    InnerNodeCompressed<SHAPE, PREFIX_LEN, SIZE>
+{
     /// Return the initialized portions of the keys and child pointer arrays.
-    pub fn initialized_portion(&self) -> (&[u8], &[OpaqueNodePtr<K, V, PREFIX_LEN>]) {
+    pub fn initialized_portion(&self) -> (&[u8], &[OpaqueNodePtr<SHAPE, PREFIX_LEN>]) {
         // SAFETY: The array prefix with length `header.num_children` is guaranteed to
         // be initialized
         unsafe {
@@ -104,7 +108,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     }
 
     /// Generalized version of [`InnerNode::lookup_child`] for compressed nodes
-    fn lookup_child_inner(&self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>>
+    fn lookup_child_inner(&self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>
     where
         Self: SearchInnerNodeCompressed,
     {
@@ -128,7 +132,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     fn write_child_inner(
         &mut self,
         key_fragment: u8,
-        child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        child_pointer: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     ) where
         Self: SearchInnerNodeCompressed,
     {
@@ -184,7 +188,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     pub unsafe fn write_child_unchecked(
         &mut self,
         key_fragment: u8,
-        child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        child_pointer: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     ) {
         let idx = self.header.num_children();
         unsafe { self.write_child_at(idx, key_fragment, child_pointer) };
@@ -199,7 +203,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
         &mut self,
         idx: usize,
         key_fragment: u8,
-        child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        child_pointer: OpaqueNodePtr<SHAPE, PREFIX_LEN>,
     ) {
         unsafe {
             // SAFETY: The `assert_unchecked` and `get_unchecked*` are both covered by the
@@ -213,7 +217,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     }
 
     /// Removes child if it exists
-    fn remove_child_inner(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>>
+    fn remove_child_inner(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>>
     where
         Self: SearchInnerNodeCompressed,
     {
@@ -235,7 +239,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     /// Grows or shrinks the node
     fn change_block_size<const NEW_SIZE: usize>(
         &self,
-    ) -> InnerNodeCompressed<K, V, PREFIX_LEN, NEW_SIZE> {
+    ) -> InnerNodeCompressed<SHAPE, PREFIX_LEN, NEW_SIZE> {
         assert!(
             self.header.num_children() <= NEW_SIZE,
             "Cannot change InnerNodeCompressed<{}> to size {} when it has more than {} children. \
@@ -279,7 +283,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     }
 
     /// Transform node into a [`InnerNode48`]
-    fn grow_node48(&self) -> InnerNode48<K, V, PREFIX_LEN> {
+    fn grow_node48(&self) -> InnerNode48<SHAPE, PREFIX_LEN> {
         let header = self.header.clone();
         let mut child_indices = [RestrictedNodeIndex::<48>::EMPTY; 256];
         let mut child_pointers = [MaybeUninit::uninit(); 48];
@@ -322,7 +326,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     }
 
     /// Get an iterator over the keys and values of the node
-    fn inner_iter(&self) -> InnerNodeCompressedIter<'_, K, V, PREFIX_LEN> {
+    fn inner_iter(&self) -> InnerNodeCompressedIter<'_, SHAPE, PREFIX_LEN> {
         let (keys, nodes) = self.initialized_portion();
         keys.iter().copied().zip(nodes.iter().copied())
     }
@@ -331,7 +335,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
     fn inner_range_iter(
         &self,
         bound: impl RangeBounds<u8>,
-    ) -> InnerNodeCompressedIter<'_, K, V, PREFIX_LEN>
+    ) -> InnerNodeCompressedIter<'_, SHAPE, PREFIX_LEN>
     where
         Self: SearchInnerNodeCompressed,
     {
@@ -403,9 +407,12 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCompressed<K, V,
 }
 
 /// Node that references between 2 and 4 children
-pub type InnerNode4<K, V, const PREFIX_LEN: usize> = InnerNodeCompressed<K, V, PREFIX_LEN, 4>;
+pub type InnerNode4<SHAPE: Shape, const PREFIX_LEN: usize> =
+    InnerNodeCompressed<SHAPE, PREFIX_LEN, 4>;
 
-impl<K, V, const PREFIX_LEN: usize> SearchInnerNodeCompressed for InnerNode4<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> SearchInnerNodeCompressed
+    for InnerNode4<SHAPE, PREFIX_LEN>
+{
     fn lookup_child_index(&self, key_fragment: u8) -> Option<usize> {
         let (keys, _) = self.initialized_portion();
         for (child_index, key) in keys.iter().enumerate() {
@@ -436,21 +443,22 @@ impl<K, V, const PREFIX_LEN: usize> SearchInnerNodeCompressed for InnerNode4<K, 
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode4<K, V, PREFIX_LEN> {
-    type Key = K;
-    type Value = V;
-
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Node<SHAPE, PREFIX_LEN>
+    for InnerNode4<SHAPE, PREFIX_LEN>
+{
     const TYPE: NodeType = NodeType::Node4;
 }
 
 // SAFETY: `InnerNode4` is `repr(C)` and has a `Header` as the first field
-unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode4<K, V, PREFIX_LEN> {
-    type GrownNode = InnerNode16<K, V, PREFIX_LEN>;
+unsafe impl<SHAPE: Shape, const PREFIX_LEN: usize> InnerNode<SHAPE, PREFIX_LEN>
+    for InnerNode4<SHAPE, PREFIX_LEN>
+{
+    type GrownNode = InnerNode16<SHAPE, PREFIX_LEN>;
     type Iter<'a>
-        = InnerNodeCompressedIter<'a, K, V, PREFIX_LEN>
+        = InnerNodeCompressedIter<'a, SHAPE, PREFIX_LEN>
     where
         Self: 'a;
-    type ShrunkNode = InnerNode4<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode4<SHAPE, PREFIX_LEN>;
 
     fn header(&self) -> &Header<PREFIX_LEN> {
         &self.header
@@ -464,15 +472,15 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode4<
         }
     }
 
-    fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+    fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>> {
         self.lookup_child_inner(key_fragment)
     }
 
-    fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         self.write_child_inner(key_fragment, child_pointer)
     }
 
-    fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+    fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>> {
         self.remove_child_inner(key_fragment)
     }
 
@@ -491,12 +499,12 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode4<
     fn range(
         &self,
         bound: impl RangeBounds<u8>,
-    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>)>
+    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>
            + core::iter::FusedIterator {
         self.inner_range_iter(bound)
     }
 
-    fn min(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn min(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         let (keys, children) = self.initialized_portion();
         // SAFETY: Any Node4 must have at least 2 children, so the `keys` and `children`
         // arrays must be non-empty
@@ -508,7 +516,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode4<
         }
     }
 
-    fn max(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn max(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         let (keys, children) = self.initialized_portion();
         // SAFETY: Any Node4 must have at least 2 children, so the `keys` and `children`
         // arrays must be non-empty
@@ -522,9 +530,12 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode4<
 }
 
 /// Node that references between 5 and 16 children
-pub type InnerNode16<K, V, const PREFIX_LEN: usize> = InnerNodeCompressed<K, V, PREFIX_LEN, 16>;
+pub type InnerNode16<SHAPE: Shape, const PREFIX_LEN: usize> =
+    InnerNodeCompressed<SHAPE, PREFIX_LEN, 16>;
 
-impl<K, V, const PREFIX_LEN: usize> SearchInnerNodeCompressed for InnerNode16<K, V, PREFIX_LEN> {
+impl<SHAPE: Shape, const PREFIX_LEN: usize> SearchInnerNodeCompressed
+    for InnerNode16<SHAPE, PREFIX_LEN>
+{
     #[cfg(feature = "nightly")]
     #[cfg_attr(test, mutants::skip)]
     fn lookup_child_index(&self, key_fragment: u8) -> Option<usize> {
@@ -600,21 +611,22 @@ impl<K, V, const PREFIX_LEN: usize> SearchInnerNodeCompressed for InnerNode16<K,
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode16<K, V, PREFIX_LEN> {
-    type Key = K;
-    type Value = V;
-
+impl<SHAPE: Shape, const PREFIX_LEN: usize> Node<SHAPE, PREFIX_LEN>
+    for InnerNode16<SHAPE, PREFIX_LEN>
+{
     const TYPE: NodeType = NodeType::Node16;
 }
 
 // SAFETY: `InnerNode16` is `repr(C)` and has a `Header` as the first field
-unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode16<K, V, PREFIX_LEN> {
-    type GrownNode = InnerNode48<K, V, PREFIX_LEN>;
+unsafe impl<SHAPE: Shape, const PREFIX_LEN: usize> InnerNode<SHAPE, PREFIX_LEN>
+    for InnerNode16<SHAPE, PREFIX_LEN>
+{
+    type GrownNode = InnerNode48<SHAPE, PREFIX_LEN>;
     type Iter<'a>
-        = InnerNodeCompressedIter<'a, K, V, PREFIX_LEN>
+        = InnerNodeCompressedIter<'a, SHAPE, PREFIX_LEN>
     where
         Self: 'a;
-    type ShrunkNode = InnerNode4<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode4<SHAPE, PREFIX_LEN>;
 
     fn header(&self) -> &Header<PREFIX_LEN> {
         &self.header
@@ -628,15 +640,15 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode16
         }
     }
 
-    fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+    fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>> {
         self.lookup_child_inner(key_fragment)
     }
 
-    fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         self.write_child_inner(key_fragment, child_pointer)
     }
 
-    fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+    fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<SHAPE, PREFIX_LEN>> {
         self.remove_child_inner(key_fragment)
     }
 
@@ -655,12 +667,12 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode16
     fn range(
         &self,
         bound: impl RangeBounds<u8>,
-    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<Self::Key, Self::Value, PREFIX_LEN>)>
+    ) -> impl DoubleEndedIterator<Item = (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>)>
            + core::iter::FusedIterator {
         self.inner_range_iter(bound)
     }
 
-    fn min(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn min(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         let (keys, children) = self.initialized_portion();
         // SAFETY: Covered by the containing function
         unsafe {
@@ -671,7 +683,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode16
         }
     }
 
-    fn max(&self) -> (u8, OpaqueNodePtr<K, V, PREFIX_LEN>) {
+    fn max(&self) -> (u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>) {
         let (keys, children) = self.initialized_portion();
         // SAFETY: Covered by the containing function
         unsafe {
@@ -921,9 +933,9 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNodeCompressed<K, V, PREFIX_LEN, 4>,
+            node: &InnerNodeCompressed<SHAPE, PREFIX_LEN, 4>,
             bound: impl RangeBounds<u8>,
-            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+            expected_pairs: [(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>); N],
         ) {
             let pairs = node.range(bound).collect::<Vec<_>>();
             assert_eq!(pairs, expected_pairs);
@@ -989,9 +1001,9 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNodeCompressed<K, V, PREFIX_LEN, 4>,
+            node: &InnerNodeCompressed<SHAPE, PREFIX_LEN, 4>,
             bound: impl RangeBounds<u8>,
-            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+            expected_pairs: [(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>); N],
         ) {
             let pairs = node.range(bound).collect::<Vec<_>>();
             assert_eq!(pairs, expected_pairs);
@@ -1114,9 +1126,9 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNodeCompressed<K, V, PREFIX_LEN, 16>,
+            node: &InnerNodeCompressed<SHAPE, PREFIX_LEN, 16>,
             bound: impl RangeBounds<u8>,
-            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+            expected_pairs: [(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>); N],
         ) {
             let pairs = node.range(bound).collect::<Vec<_>>();
             assert_eq!(pairs, expected_pairs);
@@ -1187,9 +1199,9 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNodeCompressed<K, V, PREFIX_LEN, 16>,
+            node: &InnerNodeCompressed<SHAPE, PREFIX_LEN, 16>,
             bound: impl RangeBounds<u8>,
-            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+            expected_pairs: [(u8, OpaqueNodePtr<SHAPE, PREFIX_LEN>); N],
         ) {
             let pairs = node.range(bound).collect::<Vec<_>>();
             assert_eq!(pairs, expected_pairs);
