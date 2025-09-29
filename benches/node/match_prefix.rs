@@ -1,4 +1,4 @@
-use blart::raw::{InnerNode48, InnerNodeCommon, InnerNodeDirect, LeafNode, NodePtr};
+use blart::raw::{InnerNode32, InnerNodeCommon, InnerNodeDirect, LeafNode, NodePtr};
 use criterion::{criterion_group, Criterion};
 
 fn bench(c: &mut Criterion) {
@@ -26,17 +26,17 @@ fn bench(c: &mut Criterion) {
     ];
 
     let p0 = &[0, 0, 0, 0, 0, 0, 0, 0];
-    let mut node48_small = InnerNode48::<Box<[u8]>, usize, 16>::from_prefix(p0, p0.len());
+    let mut node32_small = InnerNode32::<Box<[u8]>, usize, 16>::from_prefix(p0, p0.len());
     let mut node256_small = InnerNodeDirect::<Box<[u8]>, usize, 16>::from_prefix(p0, p0.len());
-    node48_small.write_child(99, leaf_opaque);
+    node32_small.write_child(99, leaf_opaque);
     node256_small.write_child(99, leaf_opaque);
 
     let p1 = &[
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
-    let mut node48_large = InnerNode48::<Box<[u8]>, usize, 16>::from_prefix(p1, p1.len());
+    let mut node32_large = InnerNode32::<Box<[u8]>, usize, 16>::from_prefix(p1, p1.len());
     let mut node256_large = InnerNodeDirect::<Box<[u8]>, usize, 16>::from_prefix(p1, p1.len());
-    node48_large.write_child(99, leaf_opaque);
+    node32_large.write_child(99, leaf_opaque);
     node256_large.write_child(99, leaf_opaque);
 
     macro_rules! generate_benches {
@@ -54,17 +54,17 @@ fn bench(c: &mut Criterion) {
         };
         ($match_func:ident $($current_depth:literal)?) => {{
             let mut old_group = c.benchmark_group(stringify!($match_func));
-            old_group.bench_function("node48/small/match", |b| {
-                generate_benches!(single_bench $match_func b node48_small key_small_match $($current_depth)?)
+            old_group.bench_function("node32/small/match", |b| {
+                generate_benches!(single_bench $match_func b node32_small key_small_match $($current_depth)?)
             });
-            old_group.bench_function("node48/small/mismatch", |b| {
-                generate_benches!(single_bench $match_func b node48_small key_small_mismatch $($current_depth)?)
+            old_group.bench_function("node32/small/mismatch", |b| {
+                generate_benches!(single_bench $match_func b node32_small key_small_mismatch $($current_depth)?)
             });
-            old_group.bench_function("node48/large/match", |b| {
-                generate_benches!(single_bench $match_func b node48_large key_large_match $($current_depth)?)
+            old_group.bench_function("node32/large/match", |b| {
+                generate_benches!(single_bench $match_func b node32_large key_large_match $($current_depth)?)
             });
-            old_group.bench_function("node48/large/mismatch", |b| {
-                generate_benches!(single_bench $match_func b node48_large key_large_mismatch $($current_depth)?)
+            old_group.bench_function("node32/large/mismatch", |b| {
+                generate_benches!(single_bench $match_func b node32_large key_large_mismatch $($current_depth)?)
             });
 
             old_group.bench_function("node256/small/match", |b| {

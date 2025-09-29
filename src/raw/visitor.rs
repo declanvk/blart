@@ -13,10 +13,10 @@ pub use tree_stats::*;
 pub use well_formed::*;
 
 use super::{
-    ConcreteNodePtr, InnerNode16, InnerNode4, InnerNode48, InnerNodeDirect, LeafNode, Node,
-    NodePtr, OpaqueNodePtr,
+    match_concrete_node_ptr, ConcreteNodePtr, InnerNode, InnerNode16, InnerNode2, InnerNode32,
+    InnerNode5, InnerNode64, InnerNodeCommon, InnerNodeDirect, LeafNode, Node, NodePtr,
+    OpaqueNodePtr,
 };
-use crate::raw::{match_concrete_node_ptr, InnerNode, InnerNodeCommon};
 
 /// The `Visitable` trait allows [`Visitor`]s to traverse the structure of the
 /// implementing type and produce some output.
@@ -34,10 +34,10 @@ pub trait Visitable<K, T, const PREFIX_LEN: usize> {
     ///
     /// This function should be override for types that have corresponding hooks
     /// in the [`Visitor`] trait. For example the [`Visitable`] implementation
-    /// for [`InnerNode4`] looks like:
+    /// for [`InnerNode2`] looks like:
     ///
     /// ```rust,compile_fail
-    /// impl<K, T> Visitable<K, T, PREFIX_LEN> for InnerNode4<K, T> {
+    /// impl<K, T> Visitable<K, T, PREFIX_LEN> for InnerNode2<K, T> {
     ///     ...
     ///
     ///     fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
@@ -87,7 +87,17 @@ impl<K, T, const PREFIX_LEN: usize, N: Node<PREFIX_LEN> + Visitable<K, T, PREFIX
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode4<K, T, PREFIX_LEN> {
+impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode2<K, T, PREFIX_LEN> {
+    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+        combine_inner_node_child_output(self.iter(), visitor)
+    }
+
+    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+        visitor.visit_inner_node(self)
+    }
+}
+
+impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode5<K, T, PREFIX_LEN> {
     fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         combine_inner_node_child_output(self.iter(), visitor)
     }
@@ -107,7 +117,17 @@ impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode16<
     }
 }
 
-impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode48<K, T, PREFIX_LEN> {
+impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode32<K, T, PREFIX_LEN> {
+    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+        combine_inner_node_child_output(self.iter(), visitor)
+    }
+
+    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+        visitor.visit_inner_node(self)
+    }
+}
+
+impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode64<K, T, PREFIX_LEN> {
     fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         combine_inner_node_child_output(self.iter(), visitor)
     }

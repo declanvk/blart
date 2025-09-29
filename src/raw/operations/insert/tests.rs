@@ -6,7 +6,7 @@ use alloc::{
 use crate::{
     allocator::Global,
     raw::{
-        deallocate_tree, search_unchecked, InnerNode4, InnerNodeCommon, InnerNodeSorted,
+        deallocate_tree, search_unchecked, InnerNode2, InnerNodeCommon, InnerNodeSorted,
         InsertPrefixError, LeafNode, NodePtr, NodeType, OpaqueNodePtr,
     },
     testing::{generate_keys_skewed, insert_unchecked, setup_tree_from_entries},
@@ -26,10 +26,10 @@ fn insert_to_small_trees() {
             .new_root
     };
 
-    assert_eq!(tree.node_type(), NodeType::Node4);
+    assert_eq!(tree.node_type(), NodeType::Node2);
 
-    let new_root: NodePtr<16, InnerNodeSorted<Box<[u8]>, String, 16, 4>> =
-        tree.cast::<InnerNode4<Box<[u8]>, String, 16>>().unwrap();
+    let new_root: NodePtr<16, InnerNodeSorted<Box<[u8]>, String, 16, 2>> =
+        tree.cast::<InnerNode2<Box<[u8]>, String, 16>>().unwrap();
 
     {
         let root = new_root.read();

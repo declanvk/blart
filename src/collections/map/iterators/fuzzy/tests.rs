@@ -154,19 +154,19 @@ fn get_stats<K: AsBytes, V>(tree: &TreeMap<K, V>) -> TreeStats {
 }
 
 #[test]
-fn test_fuzzy_search_node48() {
+fn test_fuzzy_search_node32() {
     let mut tree: TreeMap<Box<[u8]>, u32> = TreeMap::new();
-    // Insert enough keys with a common prefix to likely create an InnerNode48
+    // Insert enough keys with a common prefix to likely create an InnerNode32
     for i in 0u8..30 {
         let key = vec![0, 0, i];
         tree.try_insert(Box::from(key), i as u32).unwrap();
     }
 
-    // Check that we indeed have a Node48 to make the test meaningful
+    // Check that we indeed have a Node32 to make the test meaningful
     let stats = get_stats(&tree);
     assert!(
-        stats.inner_node[NodeType::Node48].count > 0,
-        "Test requires at least one Node48"
+        stats.inner_node[NodeType::Node32].count > 0,
+        "Test requires at least one Node32"
     );
 
     // Search for a key that doesn't exist to ensure the search can return false

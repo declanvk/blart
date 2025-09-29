@@ -355,11 +355,11 @@ pub enum InnerNodeKind {
     /// ()` representing the pointers to children.
     KeyChildCompressed = 0,
     /// This kind matches the `Node48` from the original ART paper, or a
-    /// [`blart::raw::InnerNode48`].
+    /// [`blart::raw::InnerNode32`]/[`blart::raw::InnerNode64`].
     ///
     /// In an inner node with width `w`, nodes of this kind have `256` values of
-    /// `u8` representing the child key bytes and `w` values of roughly `*const
-    /// ()` representing the pointers to children.
+    /// `u8` representing the child key byte lookup table and `w` values of
+    /// roughly `*const ()` representing the pointers to children.
     ChildOnlyCompressed = 1,
 }
 

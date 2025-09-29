@@ -3146,7 +3146,7 @@ mod custom_allocator_tests {
         let allocator = BumpAllocator::<
             {
                 core::mem::size_of::<
-                    crate::raw::InnerNode4<
+                    crate::raw::InnerNode2<
                         &core::ffi::CStr,
                         i32,
                         { crate::map::DEFAULT_PREFIX_LEN },

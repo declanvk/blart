@@ -1,14 +1,14 @@
 TreeStats {
     inner_node: {
-        Node4: InnerNodeStats {
+        Node5: InnerNodeStats {
             count: 16,
-            total_slots: 64,
+            total_slots: 80,
             sum_slots: 64,
             total_header_bytes: 256,
             sum_prefix_len_bytes: 0,
             sum_capped_prefix_len_bytes: 0,
             max_prefix_len_bytes: 0,
-            mem_usage: 1024,
+            mem_usage: 1152,
         },
         Node16: InnerNodeStats {
             count: 1,
@@ -23,13 +23,13 @@ TreeStats {
     },
     tree: InnerNodeStats {
         count: 17,
-        total_slots: 80,
+        total_slots: 96,
         sum_slots: 80,
         total_header_bytes: 272,
         sum_prefix_len_bytes: 0,
         sum_capped_prefix_len_bytes: 0,
         max_prefix_len_bytes: 0,
-        mem_usage: 1192,
+        mem_usage: 1320,
     },
     leaf: LeafStats {
         count: 64,

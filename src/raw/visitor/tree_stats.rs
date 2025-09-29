@@ -517,13 +517,15 @@ mod tests {
         let mut tree: TreeMap<Vec<u8>, u8> = TreeMap::new();
         // This will create a Node4, then grow to Node16, then to
         // Node48
-        for i in 0u8..48 {
+        for i in 0u8..32 {
             tree.try_insert(vec![i], i).unwrap();
         }
         let stats = TreeStatsCollector::collect(&tree).unwrap();
-        assert!(stats.inner_node.get(Node4).is_none());
+        assert!(stats.inner_node.get(Node2).is_none());
+        assert!(stats.inner_node.get(Node5).is_none());
         assert!(stats.inner_node.get(Node16).is_none());
-        assert_eq!(stats.inner_node[Node48].count, 1);
+        assert_eq!(stats.inner_node[Node32].count, 1);
+        assert!(stats.inner_node.get(Node64).is_none());
         assert!(stats.inner_node.get(Node256).is_none());
 
         // This will grow the Node32 to a Node64 to a Node256
@@ -531,9 +533,11 @@ mod tests {
             tree.try_insert(vec![i], i).unwrap();
         }
         let stats = TreeStatsCollector::collect(&tree).unwrap();
-        assert!(stats.inner_node.get(Node4).is_none());
+        assert!(stats.inner_node.get(Node2).is_none());
+        assert!(stats.inner_node.get(Node5).is_none());
         assert!(stats.inner_node.get(Node16).is_none());
-        assert!(stats.inner_node.get(Node48).is_none());
+        assert!(stats.inner_node.get(Node32).is_none());
+        assert!(stats.inner_node.get(Node64).is_none());
         assert_eq!(stats.inner_node[Node256].count, 1);
     }
 }

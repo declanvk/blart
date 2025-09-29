@@ -10,7 +10,7 @@ use core::{
 };
 
 use crate::raw::{
-    representation::assert_valid_range_bounds, Header, InnerNode, InnerNode48, InnerNodeCommon,
+    representation::assert_valid_range_bounds, Header, InnerNode, InnerNode64, InnerNodeCommon,
     InnerNodeIndirect, InnerNodeSorted, Node, NodeType, OpaqueNodePtr,
 };
 
@@ -304,7 +304,7 @@ impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNodeDirect<K, V, P
 
 impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNodeDirect<K, V, PREFIX_LEN> {
     type GrownNode = Self;
-    type ShrunkNode = InnerNode48<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode64<K, V, PREFIX_LEN>;
 
     fn grow(&self) -> Self::GrownNode {
         panic!("unable to grow a Node256, something went wrong!")
@@ -413,10 +413,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic = "Cannot shrink a InnerNodeDirect when it has more than 48 children. Currently \
-                      has [49] children."]
+    #[should_panic = "Cannot shrink a InnerNodeDirect when it has more than 64 children. Currently \
+                      has [65] children."]
     fn shrink_too_many_children_panic() {
-        inner_node_shrink_test(InnerNodeDirect::<_, _, 16>::empty(), 49);
+        inner_node_shrink_test(InnerNodeDirect::<_, _, 16>::empty(), 65);
     }
 
     #[test]
@@ -524,7 +524,7 @@ mod tests {
     }
 
     fn fixture_empty_edges() -> FixtureReturn<InnerNodeDirect<Box<[u8]>, (), 16>, 4> {
-        let mut n4 = InnerNodeDirect::empty();
+        let mut n2 = InnerNodeDirect::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
@@ -534,12 +534,12 @@ mod tests {
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-        n4.write_child(3, l1_ptr);
-        n4.write_child(254, l2_ptr);
-        n4.write_child(2u8, l3_ptr);
-        n4.write_child(85, l4_ptr);
+        n2.write_child(3, l1_ptr);
+        n2.write_child(254, l2_ptr);
+        n2.write_child(2u8, l3_ptr);
+        n2.write_child(85, l4_ptr);
 
-        (n4, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
+        (n2, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
     }
 
     #[test]

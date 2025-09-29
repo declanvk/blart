@@ -54,7 +54,7 @@ pub enum MalformedTreeError<K, V, const PREFIX_LEN: usize> {
     WrongChildrenCount {
         /// The key prefix identifying the inner node
         key_prefix: KeyPrefix,
-        /// The type of the inner node (InnerNode4, InnerNode16, etc)
+        /// The type of the inner node (InnerNode2, InnerNode16, etc)
         ///
         /// This field is guaranteed not to be [`NodeType::Leaf`]
         inner_node_type: NodeType,
@@ -622,7 +622,7 @@ mod tests {
     use super::*;
     use crate::{
         allocator::Global,
-        raw::{InnerNode16, InnerNode4, InnerNodeCommon, LeafNode, NodePtr},
+        raw::{InnerNode16, InnerNode2, InnerNodeCommon, LeafNode, NodePtr},
         testing::{generate_key_fixed_length, setup_tree_from_entries},
         TreeMap,
     };
@@ -676,35 +676,35 @@ mod tests {
         let l2_ptr = NodePtr::allocate_node_ptr(l2, &Global);
         let l3_ptr = NodePtr::allocate_node_ptr(l3, &Global);
 
-        let n4_left = InnerNode4::from_prefix(&[5, 6], 2);
-        let n4_right = InnerNode4::from_prefix(&[7, 8], 2);
+        let n2_left = InnerNode2::from_prefix(&[5, 6], 2);
+        let n2_right = InnerNode2::from_prefix(&[7, 8], 2);
         let n16 = InnerNode16::from_prefix(&[1, 2], 2);
 
-        let n4_left_ptr = NodePtr::allocate_node_ptr(n4_left, &Global);
-        let n4_right_ptr = NodePtr::allocate_node_ptr(n4_right, &Global);
+        let n2_left_ptr = NodePtr::allocate_node_ptr(n2_left, &Global);
+        let n2_right_ptr = NodePtr::allocate_node_ptr(n2_right, &Global);
 
         // construct root early
         let root = NodePtr::allocate_node_ptr(n16, &Global);
 
         {
-            let n4_left = unsafe { n4_left_ptr.as_mut() };
+            let n2_left = unsafe { n2_left_ptr.as_mut() };
             // Update inner node prefix and child slots
-            n4_left.write_child(1, l1_ptr.to_opaque());
-            n4_left.write_child(2, l2_ptr.to_opaque());
+            n2_left.write_child(1, l1_ptr.to_opaque());
+            n2_left.write_child(2, l2_ptr.to_opaque());
         }
 
         {
-            let n4_right = unsafe { n4_right_ptr.as_mut() };
+            let n2_right = unsafe { n2_right_ptr.as_mut() };
 
-            n4_right.write_child(3, l3_ptr.to_opaque());
+            n2_right.write_child(3, l3_ptr.to_opaque());
             // replace normal l4 pointer with loop back to root
-            n4_right.write_child(4, root.to_opaque());
+            n2_right.write_child(4, root.to_opaque());
         }
 
         {
             let n16 = unsafe { root.as_mut() };
-            n16.write_child(3, n4_left_ptr.to_opaque());
-            n16.write_child(4, n4_right_ptr.to_opaque());
+            n16.write_child(3, n2_left_ptr.to_opaque());
+            n16.write_child(4, n2_right_ptr.to_opaque());
         }
 
         let check_result = unsafe { WellFormedChecker::check_tree(root.to_opaque()) }
@@ -731,10 +731,10 @@ mod tests {
             let _ = NodePtr::deallocate_node_ptr(root, &Global);
         };
         unsafe {
-            let _ = NodePtr::deallocate_node_ptr(n4_left_ptr, &Global);
+            let _ = NodePtr::deallocate_node_ptr(n2_left_ptr, &Global);
         };
         unsafe {
-            let _ = NodePtr::deallocate_node_ptr(n4_right_ptr, &Global);
+            let _ = NodePtr::deallocate_node_ptr(n2_right_ptr, &Global);
         };
         unsafe {
             let _ = NodePtr::deallocate_node_ptr(l1_ptr, &Global);
@@ -759,22 +759,22 @@ mod tests {
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-        let mut n4_left = InnerNode4::from_prefix(&[5, 6], 2);
-        let mut n4_right = InnerNode4::from_prefix(&[7, 8], 2);
+        let mut n2_left = InnerNode2::from_prefix(&[5, 6], 2);
+        let mut n2_right = InnerNode2::from_prefix(&[7, 8], 2);
         let mut n16 = InnerNode16::from_prefix(&[1, 2], 2);
 
         // Update inner node prefix and child slots
-        n4_left.write_child(1, l1_ptr);
-        n4_left.write_child(2, l2_ptr);
+        n2_left.write_child(1, l1_ptr);
+        n2_left.write_child(2, l2_ptr);
 
-        n4_right.write_child(3, l3_ptr);
-        n4_right.write_child(4, l4_ptr);
+        n2_right.write_child(3, l3_ptr);
+        n2_right.write_child(4, l4_ptr);
 
-        let n4_left_ptr = NodePtr::from(&mut n4_left).to_opaque();
-        let n4_right_ptr = NodePtr::from(&mut n4_right).to_opaque();
+        let n2_left_ptr = NodePtr::from(&mut n2_left).to_opaque();
+        let n2_right_ptr = NodePtr::from(&mut n2_right).to_opaque();
 
-        n16.write_child(3, n4_left_ptr);
-        n16.write_child(4, n4_right_ptr);
+        n16.write_child(3, n2_left_ptr);
+        n16.write_child(4, n2_right_ptr);
 
         let root = NodePtr::from(&mut n16).to_opaque();
 
@@ -808,22 +808,22 @@ mod tests {
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-        let mut n4_left = InnerNode4::from_prefix(&[5, 6], 2);
-        let mut n4_right = InnerNode4::from_prefix(&[7, 8], 2);
+        let mut n2_left = InnerNode2::from_prefix(&[5, 6], 2);
+        let mut n2_right = InnerNode2::from_prefix(&[7, 8], 2);
         let mut n16 = InnerNode16::from_prefix(&[1, 2], 2);
 
         // Update inner node prefix and child slots
-        n4_left.write_child(1, l1_ptr);
-        n4_left.write_child(2, l2_ptr);
+        n2_left.write_child(1, l1_ptr);
+        n2_left.write_child(2, l2_ptr);
 
-        n4_right.write_child(3, l3_ptr);
-        n4_right.write_child(4, l4_ptr);
+        n2_right.write_child(3, l3_ptr);
+        n2_right.write_child(4, l4_ptr);
 
-        let n4_left_ptr = NodePtr::from(&mut n4_left).to_opaque();
-        let n4_right_ptr = NodePtr::from(&mut n4_right).to_opaque();
+        let n2_left_ptr = NodePtr::from(&mut n2_left).to_opaque();
+        let n2_right_ptr = NodePtr::from(&mut n2_right).to_opaque();
 
-        n16.write_child(3, n4_left_ptr);
-        n16.write_child(4, n4_right_ptr);
+        n16.write_child(3, n2_left_ptr);
+        n16.write_child(4, n2_right_ptr);
 
         let root = NodePtr::from(&mut n16).to_opaque();
 

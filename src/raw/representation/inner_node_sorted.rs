@@ -13,7 +13,7 @@ use core::{
 
 use crate::{
     raw::{
-        representation::assert_valid_range_bounds, Header, InnerNode, InnerNode48, InnerNodeCommon,
+        representation::assert_valid_range_bounds, Header, InnerNode, InnerNode32, InnerNodeCommon,
         InnerNodeDirect, InnerNodeIndirect, Node, NodeType, OpaqueNodePtr,
     },
     rust_nightly_apis::maybe_uninit_slice_assume_init_ref,
@@ -536,18 +536,18 @@ unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K,
     }
 }
 
-/// Node that references between 2 and 4 children
-pub type InnerNode4<K, V, const PREFIX_LEN: usize> = InnerNodeSorted<K, V, PREFIX_LEN, 4>;
+/// Node that references 2 children
+pub type InnerNode2<K, V, const PREFIX_LEN: usize> = InnerNodeSorted<K, V, PREFIX_LEN, 2>;
 
-impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode4<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode2<K, V, PREFIX_LEN> {
     type Key = K;
     type Value = V;
 
-    const TYPE: NodeType = NodeType::Node4;
+    const TYPE: NodeType = NodeType::Node2;
 }
 
-impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode4<K, V, PREFIX_LEN> {
-    type GrownNode = InnerNode16<K, V, PREFIX_LEN>;
+impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode2<K, V, PREFIX_LEN> {
+    type GrownNode = InnerNode5<K, V, PREFIX_LEN>;
     type ShrunkNode = Self;
 
     fn grow(&self) -> Self::GrownNode {
@@ -555,11 +555,34 @@ impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode4<K, V, P
     }
 
     fn shrink(&self) -> Self::ShrunkNode {
-        panic!("unable to shrink a Node4, something went wrong!")
+        panic!("unable to shrink a Node2, something went wrong!")
     }
 }
 
-/// Node that references between 5 and 16 children
+/// Node that references up to 5 children
+pub type InnerNode5<K, V, const PREFIX_LEN: usize> = InnerNodeSorted<K, V, PREFIX_LEN, 5>;
+
+impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode5<K, V, PREFIX_LEN> {
+    type Key = K;
+    type Value = V;
+
+    const TYPE: NodeType = NodeType::Node5;
+}
+
+impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode5<K, V, PREFIX_LEN> {
+    type GrownNode = InnerNode16<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode2<K, V, PREFIX_LEN>;
+
+    fn grow(&self) -> Self::GrownNode {
+        self.change_block_size()
+    }
+
+    fn shrink(&self) -> Self::ShrunkNode {
+        self.change_block_size()
+    }
+}
+
+/// Node that references up to 16 children
 pub type InnerNode16<K, V, const PREFIX_LEN: usize> = InnerNodeSorted<K, V, PREFIX_LEN, 16>;
 
 impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode16<K, V, PREFIX_LEN> {
@@ -570,8 +593,8 @@ impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode16<K, V, PREFI
 }
 
 impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode16<K, V, PREFIX_LEN> {
-    type GrownNode = InnerNode48<K, V, PREFIX_LEN>;
-    type ShrunkNode = InnerNode4<K, V, PREFIX_LEN>;
+    type GrownNode = InnerNode32<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode5<K, V, PREFIX_LEN>;
 
     fn grow(&self) -> Self::GrownNode {
         self.into()
@@ -595,52 +618,285 @@ mod tests {
         LeafNode, NodePtr,
     };
 
+    // START NODE 2
+
     #[test]
-    fn node4_lookup() {
-        let mut n = InnerNode4::<Box<[u8]>, (), 16>::empty();
+    fn node2_lookup() {
+        let mut n = InnerNode2::<Box<[u8]>, (), 16>::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
-        let l3_ptr = NodePtr::from(&mut l3).to_opaque();
 
         assert!(n.lookup_child(123).is_none());
 
         n.header.inc_num_children();
         n.header.inc_num_children();
-        n.header.inc_num_children();
 
         n.keys[0] = 3;
         n.keys[1] = 123;
-        n.keys[2] = 1;
 
         n.child_pointers[0].write(l1_ptr);
         n.child_pointers[1].write(l2_ptr);
-        n.child_pointers[2].write(l3_ptr);
 
         assert_eq!(n.lookup_child(123), Some(l2_ptr));
     }
 
     #[test]
-    fn node4_write_child() {
-        inner_node_write_child_test(InnerNode4::<_, _, 16>::empty(), 4)
+    fn node2_write_child() {
+        inner_node_write_child_test(InnerNode2::<_, _, 16>::empty(), 2)
     }
 
     #[test]
-    fn node4_remove_child() {
-        inner_node_remove_child_test(InnerNode4::<_, _, 16>::empty(), 4)
+    fn node2_remove_child() {
+        inner_node_remove_child_test(InnerNode2::<_, _, 16>::empty(), 2)
     }
 
     #[test]
     #[should_panic]
-    fn node4_write_child_full_panic() {
-        inner_node_write_child_test(InnerNode4::<_, _, 16>::empty(), 5);
+    fn node2_write_child_full_panic() {
+        inner_node_write_child_test(InnerNode2::<_, _, 16>::empty(), 3);
     }
 
     #[test]
-    fn node4_grow() {
-        let mut n4 = InnerNode4::<Box<[u8]>, (), 16>::empty();
+    fn node2_grow() {
+        let mut n2 = InnerNode2::<Box<[u8]>, (), 16>::empty();
+        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
+        let l1_ptr = NodePtr::from(&mut l1).to_opaque();
+        let l2_ptr = NodePtr::from(&mut l2).to_opaque();
+
+        n2.write_child(3, l1_ptr);
+        n2.write_child(123, l2_ptr);
+
+        let n16 = n2.grow();
+
+        assert_eq!(n16.lookup_child(3), Some(l1_ptr));
+        assert_eq!(n16.lookup_child(123), Some(l2_ptr));
+        assert_eq!(n16.lookup_child(4), None);
+    }
+
+    #[test]
+    #[should_panic = "unable to shrink a Node2, something went wrong!"]
+    fn node2_shrink() {
+        let n2 = InnerNode2::<Box<[u8]>, (), 16>::empty();
+
+        n2.shrink();
+    }
+
+    #[test]
+    fn node2_min_max() {
+        inner_node_min_max_test(InnerNode2::<_, _, 16>::empty(), 2);
+    }
+
+    fn node2_fixture() -> FixtureReturn<InnerNode2<Box<[u8]>, (), 16>, 2> {
+        let mut n5 = InnerNode2::empty();
+        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
+        let l1_ptr = NodePtr::from(&mut l1).to_opaque();
+        let l2_ptr = NodePtr::from(&mut l2).to_opaque();
+
+        n5.write_child(3, l1_ptr);
+        n5.write_child(255, l2_ptr);
+
+        (n5, [l1, l2], [l1_ptr, l2_ptr])
+    }
+
+    #[test]
+    fn node2_iterate() {
+        let (node, _, [l1_ptr, l2_ptr]) = node2_fixture();
+
+        let mut iter = node.iter();
+
+        assert_eq!(iter.next().unwrap(), (3, l1_ptr));
+        assert_eq!(iter.next().unwrap(), (255, l2_ptr));
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn node2_iterate_rev() {
+        let (node, _, [l1_ptr, l2_ptr]) = node2_fixture();
+
+        let mut iter = node.iter().rev();
+
+        assert_eq!(iter.next().unwrap(), (255, l2_ptr));
+        assert_eq!(iter.next().unwrap(), (3, l1_ptr));
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn node2_range_iterate() {
+        let (node, _, [l1_ptr, l2_ptr]) = node2_fixture();
+
+        #[track_caller]
+        fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
+            node: &InnerNodeSorted<K, V, PREFIX_LEN, 2>,
+            bound: impl RangeBounds<u8>,
+            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+        ) {
+            let pairs = node.range(bound).collect::<Vec<_>>();
+            assert_eq!(pairs, expected_pairs);
+        }
+
+        check(
+            &node,
+            (Bound::Included(0), Bound::Included(3)),
+            [(3, l1_ptr)],
+        );
+        check(&node, (Bound::Excluded(0), Bound::Excluded(3)), []);
+        check(&node, (Bound::Included(0), Bound::Included(0)), []);
+        check(
+            &node,
+            (Bound::Included(0), Bound::Included(255)),
+            [(3, l1_ptr), (255, l2_ptr)],
+        );
+        check(
+            &node,
+            (Bound::Included(255), Bound::Included(255)),
+            [(255, l2_ptr)],
+        );
+        check(&node, (Bound::Included(255), Bound::Excluded(255)), []);
+        check(&node, (Bound::Excluded(255), Bound::Included(255)), []);
+        check(
+            &node,
+            (Bound::Excluded(0), Bound::Excluded(255)),
+            [(3, l1_ptr)],
+        );
+        check(
+            &node,
+            (Bound::<u8>::Unbounded, Bound::Unbounded),
+            [(3, l1_ptr), (255, l2_ptr)],
+        );
+    }
+
+    fn node2_fixture_empty_edges() -> FixtureReturn<InnerNode2<Box<[u8]>, (), 16>, 2> {
+        let mut n2 = InnerNode2::empty();
+        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
+        let l1_ptr = NodePtr::from(&mut l1).to_opaque();
+        let l2_ptr = NodePtr::from(&mut l2).to_opaque();
+
+        n2.write_child(3, l1_ptr);
+        n2.write_child(254, l2_ptr);
+
+        (n2, [l1, l2], [l1_ptr, l2_ptr])
+    }
+
+    #[test]
+    fn node2_range_iterate_boundary_conditions() {
+        let (node, _, [l1_ptr, l2_ptr]) = node2_fixture_empty_edges();
+
+        #[track_caller]
+        fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
+            node: &InnerNodeSorted<K, V, PREFIX_LEN, 2>,
+            bound: impl RangeBounds<u8>,
+            expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
+        ) {
+            let pairs = node.range(bound).collect::<Vec<_>>();
+            assert_eq!(pairs, expected_pairs);
+        }
+
+        check(
+            &node,
+            (Bound::<u8>::Unbounded, Bound::Included(86)),
+            [(3, l1_ptr)],
+        );
+        check(
+            &node,
+            (Bound::<u8>::Unbounded, Bound::Included(4)),
+            [(3, l1_ptr)],
+        );
+        check(&node, (Bound::<u8>::Unbounded, Bound::Excluded(3)), []);
+        check(&node, (Bound::<u8>::Unbounded, Bound::Included(2)), []);
+        check(&node, (Bound::<u8>::Unbounded, Bound::Included(1)), []);
+        check(&node, (Bound::<u8>::Unbounded, Bound::Included(0)), []);
+
+        check(
+            &node,
+            (Bound::Included(1), Bound::<u8>::Unbounded),
+            [(3, l1_ptr), (254, l2_ptr)],
+        );
+        check(
+            &node,
+            (Bound::Included(3), Bound::<u8>::Unbounded),
+            [(3, l1_ptr), (254, l2_ptr)],
+        );
+        check(
+            &node,
+            (Bound::Excluded(84), Bound::<u8>::Unbounded),
+            [(254, l2_ptr)],
+        );
+        check(
+            &node,
+            (Bound::Included(253), Bound::<u8>::Unbounded),
+            [(254, l2_ptr)],
+        );
+        check(&node, (Bound::Included(255), Bound::<u8>::Unbounded), []);
+    }
+
+    #[test]
+    #[should_panic = "range start and end are equal and excluded: (80)"]
+    fn node2_range_iterate_out_of_bounds_panic_both_excluded() {
+        let (node, _, [_l1_ptr, _l2_ptr]) = node2_fixture();
+
+        let _pairs = node
+            .range((Bound::Excluded(80), Bound::Excluded(80)))
+            .collect::<Vec<_>>();
+    }
+
+    #[test]
+    #[should_panic = "range start (80) is greater than range end (0)"]
+    fn node2_range_iterate_start_greater_than_end() {
+        let (node, _, [_l1_ptr, _l2_ptr]) = node2_fixture();
+
+        let _pairs = node
+            .range((Bound::Excluded(80), Bound::Included(0)))
+            .collect::<Vec<_>>();
+    }
+
+    // START NODE 5
+
+    #[test]
+    fn node5_lookup() {
+        let mut n = InnerNode5::<Box<[u8]>, (), 16>::empty();
+        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
+        let l1_ptr = NodePtr::from(&mut l1).to_opaque();
+        let l2_ptr = NodePtr::from(&mut l2).to_opaque();
+
+        assert!(n.lookup_child(123).is_none());
+
+        n.header.inc_num_children();
+        n.header.inc_num_children();
+
+        n.keys[0] = 3;
+        n.keys[1] = 123;
+
+        n.child_pointers[0].write(l1_ptr);
+        n.child_pointers[1].write(l2_ptr);
+
+        assert_eq!(n.lookup_child(123), Some(l2_ptr));
+    }
+
+    #[test]
+    fn node5_write_child() {
+        inner_node_write_child_test(InnerNode5::<_, _, 16>::empty(), 5)
+    }
+
+    #[test]
+    fn node5_remove_child() {
+        inner_node_remove_child_test(InnerNode5::<_, _, 16>::empty(), 5)
+    }
+
+    #[test]
+    #[should_panic]
+    fn node5_write_child_full_panic() {
+        inner_node_write_child_test(InnerNode5::<_, _, 16>::empty(), 6);
+    }
+
+    #[test]
+    fn node5_grow() {
+        let mut n5 = InnerNode5::<Box<[u8]>, (), 16>::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
@@ -648,11 +904,11 @@ mod tests {
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
 
-        n4.write_child(3, l1_ptr);
-        n4.write_child(123, l2_ptr);
-        n4.write_child(1, l3_ptr);
+        n5.write_child(3, l1_ptr);
+        n5.write_child(123, l2_ptr);
+        n5.write_child(1, l3_ptr);
 
-        let n16 = n4.grow();
+        let n16 = n5.grow();
 
         assert_eq!(n16.lookup_child(3), Some(l1_ptr));
         assert_eq!(n16.lookup_child(123), Some(l2_ptr));
@@ -661,116 +917,24 @@ mod tests {
     }
 
     #[test]
-    #[should_panic = "unable to shrink a Node4, something went wrong!"]
-    fn node4_shrink() {
-        let n4 = InnerNode4::<Box<[u8]>, (), 16>::empty();
-
-        n4.shrink();
-    }
-
-    #[test]
-    fn node4_min_max() {
-        inner_node_min_max_test(InnerNode4::<_, _, 16>::empty(), 4);
-    }
-
-    #[test]
-    fn node16_lookup() {
-        let mut n = InnerNode16::<Box<[u8]>, (), 16>::empty();
-        let mut l1 = LeafNode::with_no_siblings(Box::from([]), ());
-        let mut l2 = LeafNode::with_no_siblings(Box::from([]), ());
-        let mut l3 = LeafNode::with_no_siblings(Box::from([]), ());
-        let l1_ptr = NodePtr::from(&mut l1).to_opaque();
-        let l2_ptr = NodePtr::from(&mut l2).to_opaque();
-        let l3_ptr = NodePtr::from(&mut l3).to_opaque();
-
-        assert!(n.lookup_child(123).is_none());
-
-        n.header.inc_num_children();
-        n.header.inc_num_children();
-        n.header.inc_num_children();
-
-        n.keys[0] = 3;
-        n.keys[1] = 123;
-        n.keys[2] = 1;
-
-        n.child_pointers[0].write(l1_ptr);
-        n.child_pointers[1].write(l2_ptr);
-        n.child_pointers[2].write(l3_ptr);
-
-        assert_eq!(n.lookup_child(123), Some(l2_ptr));
-    }
-
-    #[test]
-    fn node16_write_child() {
-        inner_node_write_child_test(InnerNode16::<_, _, 16>::empty(), 16)
-    }
-
-    #[test]
-    fn node16_remove_child() {
-        inner_node_remove_child_test(InnerNode16::<_, _, 16>::empty(), 16)
-    }
-
-    #[test]
-    #[should_panic]
-    fn node16_write_child_full_panic() {
-        inner_node_write_child_test(InnerNode16::<_, _, 16>::empty(), 17);
-    }
-
-    #[test]
-    #[should_panic = "Node must be full to grow to node 48"]
-    fn node16_grow_panic() {
-        let mut n16 = InnerNode16::<Box<[u8]>, (), 16>::empty();
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
-        let l1_ptr = NodePtr::from(&mut l1).to_opaque();
-        let l2_ptr = NodePtr::from(&mut l2).to_opaque();
-        let l3_ptr = NodePtr::from(&mut l3).to_opaque();
-
-        n16.write_child(3, l1_ptr);
-        n16.write_child(123, l2_ptr);
-        n16.write_child(1, l3_ptr);
-
-        let _n48 = n16.grow();
-    }
-
-    #[test]
-    fn node16_grow() {
-        let mut n16 = InnerNode16::<Box<[u8]>, (), 16>::empty();
-        let mut v = Vec::new();
-        for i in 0..16 {
-            let mut l = LeafNode::with_no_siblings(vec![].into(), ());
-            let l_ptr = NodePtr::from(&mut l).to_opaque();
-            v.push(l_ptr);
-            n16.write_child(i * 2, l_ptr);
-        }
-
-        let n48 = n16.grow();
-
-        for i in 0..16 {
-            assert_eq!(n48.lookup_child(i * 2), Some(v[i as usize]));
-        }
-    }
-
-    #[test]
-    fn node16_shrink() {
+    fn node5_shrink() {
         inner_node_shrink_test(InnerNode16::<_, _, 16>::empty(), 4);
     }
 
     #[test]
-    #[should_panic = "Cannot change InnerNodeSorted<16> to size 4 when it has more than 4 \
-                      children. Currently has [5] children."]
-    fn node16_shrink_too_many_children_panic() {
-        inner_node_shrink_test(InnerNode16::<_, _, 16>::empty(), 5);
+    #[should_panic = "Cannot change InnerNodeSorted<5> to size 2 when it has more than 2 children. \
+                      Currently has [3] children."]
+    fn node5_shrink_too_many_children_panic() {
+        inner_node_shrink_test(InnerNode5::<_, _, 16>::empty(), 3);
     }
 
     #[test]
-    fn node16_min_max() {
-        inner_node_min_max_test(InnerNode16::<_, _, 16>::empty(), 16);
+    fn node5_min_max() {
+        inner_node_min_max_test(InnerNode5::<_, _, 16>::empty(), 4);
     }
 
-    fn node4_fixture() -> FixtureReturn<InnerNode4<Box<[u8]>, (), 16>, 4> {
-        let mut n4 = InnerNode4::empty();
+    fn node5_fixture() -> FixtureReturn<InnerNode5<Box<[u8]>, (), 16>, 4> {
+        let mut n5 = InnerNode5::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
@@ -780,17 +944,17 @@ mod tests {
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-        n4.write_child(3, l1_ptr);
-        n4.write_child(255, l2_ptr);
-        n4.write_child(0u8, l3_ptr);
-        n4.write_child(85, l4_ptr);
+        n5.write_child(3, l1_ptr);
+        n5.write_child(255, l2_ptr);
+        n5.write_child(0u8, l3_ptr);
+        n5.write_child(85, l4_ptr);
 
-        (n4, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
+        (n5, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
     }
 
     #[test]
-    fn node4_iterate() {
-        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node4_fixture();
+    fn node5_iterate() {
+        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node5_fixture();
 
         let mut iter = node.iter();
 
@@ -802,8 +966,8 @@ mod tests {
     }
 
     #[test]
-    fn node4_iterate_rev() {
-        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node4_fixture();
+    fn node5_iterate_rev() {
+        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node5_fixture();
 
         let mut iter = node.iter().rev();
 
@@ -815,12 +979,12 @@ mod tests {
     }
 
     #[test]
-    fn node4_range_iterate() {
-        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node4_fixture();
+    fn node5_range_iterate() {
+        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node5_fixture();
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNodeSorted<K, V, PREFIX_LEN, 4>,
+            node: &InnerNodeSorted<K, V, PREFIX_LEN, 5>,
             bound: impl RangeBounds<u8>,
             expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
         ) {
@@ -863,8 +1027,8 @@ mod tests {
         );
     }
 
-    fn node4_fixture_empty_edges() -> FixtureReturn<InnerNode4<Box<[u8]>, (), 16>, 4> {
-        let mut n4 = InnerNode4::empty();
+    fn node5_fixture_empty_edges() -> FixtureReturn<InnerNode5<Box<[u8]>, (), 16>, 4> {
+        let mut n5 = InnerNode5::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
@@ -874,21 +1038,21 @@ mod tests {
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-        n4.write_child(3, l1_ptr);
-        n4.write_child(254, l2_ptr);
-        n4.write_child(2u8, l3_ptr);
-        n4.write_child(85, l4_ptr);
+        n5.write_child(3, l1_ptr);
+        n5.write_child(254, l2_ptr);
+        n5.write_child(2u8, l3_ptr);
+        n5.write_child(85, l4_ptr);
 
-        (n4, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
+        (n5, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
     }
 
     #[test]
-    fn node4_range_iterate_boundary_conditions() {
-        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node4_fixture_empty_edges();
+    fn node5_range_iterate_boundary_conditions() {
+        let (node, _, [l1_ptr, l2_ptr, l3_ptr, l4_ptr]) = node5_fixture_empty_edges();
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNodeSorted<K, V, PREFIX_LEN, 4>,
+            node: &InnerNodeSorted<K, V, PREFIX_LEN, 5>,
             bound: impl RangeBounds<u8>,
             expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
         ) {
@@ -944,8 +1108,8 @@ mod tests {
 
     #[test]
     #[should_panic = "range start and end are equal and excluded: (80)"]
-    fn node4_range_iterate_out_of_bounds_panic_both_excluded() {
-        let (node, _, [_l1_ptr, _l2_ptr, _l3_ptr, _l4_ptr]) = node4_fixture();
+    fn node5_range_iterate_out_of_bounds_panic_both_excluded() {
+        let (node, _, [_l1_ptr, _l2_ptr, _l3_ptr, _l4_ptr]) = node5_fixture();
 
         let _pairs = node
             .range((Bound::Excluded(80), Bound::Excluded(80)))
@@ -954,12 +1118,92 @@ mod tests {
 
     #[test]
     #[should_panic = "range start (80) is greater than range end (0)"]
-    fn node4_range_iterate_start_greater_than_end() {
-        let (node, _, [_l1_ptr, _l2_ptr, _l3_ptr, _l4_ptr]) = node4_fixture();
+    fn node5_range_iterate_start_greater_than_end() {
+        let (node, _, [_l1_ptr, _l2_ptr, _l3_ptr, _l4_ptr]) = node5_fixture();
 
         let _pairs = node
             .range((Bound::Excluded(80), Bound::Included(0)))
             .collect::<Vec<_>>();
+    }
+
+    // START NODE 16
+
+    #[test]
+    fn node16_lookup() {
+        let mut n = InnerNode16::<Box<[u8]>, (), 16>::empty();
+        let mut l1 = LeafNode::with_no_siblings(Box::from([]), ());
+        let mut l2 = LeafNode::with_no_siblings(Box::from([]), ());
+        let mut l3 = LeafNode::with_no_siblings(Box::from([]), ());
+        let l1_ptr = NodePtr::from(&mut l1).to_opaque();
+        let l2_ptr = NodePtr::from(&mut l2).to_opaque();
+        let l3_ptr = NodePtr::from(&mut l3).to_opaque();
+
+        assert!(n.lookup_child(123).is_none());
+
+        n.header.inc_num_children();
+        n.header.inc_num_children();
+        n.header.inc_num_children();
+
+        n.keys[0] = 3;
+        n.keys[1] = 123;
+        n.keys[2] = 1;
+
+        n.child_pointers[0].write(l1_ptr);
+        n.child_pointers[1].write(l2_ptr);
+        n.child_pointers[2].write(l3_ptr);
+
+        assert_eq!(n.lookup_child(123), Some(l2_ptr));
+    }
+
+    #[test]
+    fn node16_write_child() {
+        inner_node_write_child_test(InnerNode16::<_, _, 16>::empty(), 16)
+    }
+
+    #[test]
+    fn node16_remove_child() {
+        inner_node_remove_child_test(InnerNode16::<_, _, 16>::empty(), 16)
+    }
+
+    #[test]
+    #[should_panic]
+    fn node16_write_child_full_panic() {
+        inner_node_write_child_test(InnerNode16::<_, _, 16>::empty(), 17);
+    }
+
+    #[test]
+    fn node16_grow() {
+        let mut n16 = InnerNode16::<Box<[u8]>, (), 16>::empty();
+        let mut v = Vec::new();
+        for i in 0..16 {
+            let mut l = LeafNode::with_no_siblings(vec![].into(), ());
+            let l_ptr = NodePtr::from(&mut l).to_opaque();
+            v.push(l_ptr);
+            n16.write_child(i * 2, l_ptr);
+        }
+
+        let n32 = n16.grow();
+
+        for i in 0..16 {
+            assert_eq!(n32.lookup_child(i * 2), Some(v[i as usize]));
+        }
+    }
+
+    #[test]
+    fn node16_shrink() {
+        inner_node_shrink_test(InnerNode16::<_, _, 16>::empty(), 4);
+    }
+
+    #[test]
+    #[should_panic = "Cannot change InnerNodeSorted<16> to size 5 when it has more than 5 \
+                      children. Currently has [6] children."]
+    fn node16_shrink_too_many_children_panic() {
+        inner_node_shrink_test(InnerNode16::<_, _, 16>::empty(), 6);
+    }
+
+    #[test]
+    fn node16_min_max() {
+        inner_node_min_max_test(InnerNode16::<_, _, 16>::empty(), 16);
     }
 
     fn node16_fixture() -> FixtureReturn<InnerNode16<Box<[u8]>, (), 16>, 4> {

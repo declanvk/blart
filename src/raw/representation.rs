@@ -30,16 +30,20 @@ pub use pointers::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum NodeType {
-    /// Node that references between 2 and 4 children
-    Node4 = 0b000,
-    /// Node that references between 5 and 16 children
-    Node16 = 0b001, // 0b001
-    /// Node that references between 17 and 48 children
-    Node48 = 0b010, // 0b010
-    /// Node that references between 49 and 256 children
-    Node256 = 0b011, // 0b011
     /// Node that contains a single value
-    Leaf = 0b100, // 0b100
+    Leaf = 0b000,
+    /// Node that references 2 children
+    Node2 = 0b001,
+    /// Node that references up to 5 children
+    Node5 = 0b010,
+    /// Node that references up to 16 children
+    Node16 = 0b011,
+    /// Node that references up to 32 children
+    Node32 = 0b100,
+    /// Node that references up to 64 children
+    Node64 = 0b101,
+    /// Node that references up to 256 children
+    Node256 = 0b110,
 }
 
 impl NodeType {
@@ -59,7 +63,7 @@ impl NodeType {
     ///  - Panics if `node_type` equals [`NodeType::Leaf`]
     pub fn should_shrink_inner_node(self, num_children: usize) -> bool {
         match self {
-            NodeType::Node4 => false,
+            NodeType::Node2 => false,
             NodeType::Leaf => panic!("cannot shrink leaf"),
             _ => num_children < *self.capacity_range().start(),
         }
@@ -68,10 +72,12 @@ impl NodeType {
     /// Return the range of number of children that each node type accepts.
     pub const fn capacity_range(self) -> RangeInclusive<usize> {
         match self {
-            NodeType::Node4 => 2..=4,
-            NodeType::Node16 => 5..=16,
-            NodeType::Node48 => 17..=48,
-            NodeType::Node256 => 49..=256,
+            NodeType::Node2 => 2..=2,
+            NodeType::Node5 => 3..=5,
+            NodeType::Node16 => 6..=16,
+            NodeType::Node32 => 17..=32,
+            NodeType::Node64 => 33..=64,
+            NodeType::Node256 => 65..=256,
             NodeType::Leaf => 0..=0,
         }
     }
@@ -646,38 +652,52 @@ mod tests {
 
     #[test]
     #[cfg(target_pointer_width = "64")]
+    #[cfg(not(miri))]
     fn node_sizes() {
+        use expect_test::{expect, Expect};
+
         const DEFAULT_PREFIX_LEN: usize = 16;
         assert_eq!(mem::size_of::<Header<DEFAULT_PREFIX_LEN>>(), 24);
 
         const EXPECTED_HEADER_SIZE: usize = DEFAULT_PREFIX_LEN.next_multiple_of(4) + 8;
         assert_eq!(EXPECTED_HEADER_SIZE, 24);
 
-        // key map: 4 * (1 byte) = 4 bytes
-        // child map: 4 * (8 bytes (on 64-bit platform)) = 32
-        //
-        // 4 bytes of padding are inserted after the `keys` field to align the field to
-        // an 8 byte boundary.
-        assert_eq!(
-            mem::size_of::<InnerNode4<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 40
+        fn check(actual: usize, expect: Expect) {
+            use std::string::ToString;
+
+            let actual = actual.to_string();
+            expect.assert_eq(&actual);
+        }
+
+        check(
+            mem::size_of::<InnerNode2<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>()
+                - EXPECTED_HEADER_SIZE,
+            expect!["24"],
         );
-        // key map: 16 * (1 byte) = 16 bytes
-        // child map: 16 * (8 bytes (on 64-bit platform)) = 128
-        assert_eq!(
-            mem::size_of::<InnerNode16<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 144
+        check(
+            mem::size_of::<InnerNode5<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>()
+                - EXPECTED_HEADER_SIZE,
+            expect!["48"],
         );
-        // key map: 256 * (1 byte) = 256 bytes
-        // child map: 48 * (8 bytes (on 64-bit platform)) = 384
-        assert_eq!(
-            mem::size_of::<InnerNode48<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 640
+        check(
+            mem::size_of::<InnerNode16<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>()
+                - EXPECTED_HEADER_SIZE,
+            expect!["144"],
         );
-        // child & key map: 256 * (8 bytes (on 64-bit platform)) = 2048
-        assert_eq!(
-            mem::size_of::<InnerNodeDirect<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 2048
+        check(
+            mem::size_of::<InnerNode32<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>()
+                - EXPECTED_HEADER_SIZE,
+            expect!["512"],
+        );
+        check(
+            mem::size_of::<InnerNode64<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>()
+                - EXPECTED_HEADER_SIZE,
+            expect!["768"],
+        );
+        check(
+            mem::size_of::<InnerNodeDirect<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>()
+                - EXPECTED_HEADER_SIZE,
+            expect!["2048"],
         );
 
         // Assert that pointer is expected size and has non-null optimization
@@ -693,15 +713,15 @@ mod tests {
 
     #[test]
     fn node_alignment() {
-        assert_eq!(mem::align_of::<InnerNode4<Box<[u8]>, u8, 16>>(), 8);
+        assert_eq!(mem::align_of::<InnerNode2<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<InnerNode16<Box<[u8]>, u8, 16>>(), 8);
-        assert_eq!(mem::align_of::<InnerNode48<Box<[u8]>, u8, 16>>(), 8);
+        assert_eq!(mem::align_of::<InnerNode32<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<InnerNodeDirect<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<LeafNode<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<Header<16>>(), 4);
 
         assert_eq!(
-            mem::align_of::<InnerNode4<Box<[u8]>, u8, 16>>(),
+            mem::align_of::<InnerNode2<Box<[u8]>, u8, 16>>(),
             mem::align_of::<OpaqueValue>()
         );
         assert_eq!(
@@ -709,7 +729,7 @@ mod tests {
             mem::align_of::<OpaqueValue>()
         );
         assert_eq!(
-            mem::align_of::<InnerNode48<Box<[u8]>, u8, 16>>(),
+            mem::align_of::<InnerNode32<Box<[u8]>, u8, 16>>(),
             mem::align_of::<OpaqueValue>()
         );
         assert_eq!(
@@ -721,21 +741,27 @@ mod tests {
             mem::align_of::<OpaqueValue>()
         );
 
-        let n4 = InnerNode4::<Box<[u8]>, (), 16>::empty();
-        let n16 = InnerNode4::<Box<[u8]>, (), 16>::empty();
-        let n48 = InnerNode4::<Box<[u8]>, (), 16>::empty();
-        let n256 = InnerNode4::<Box<[u8]>, (), 16>::empty();
+        let n2 = InnerNode2::<Box<[u8]>, (), 16>::empty();
+        let n5 = InnerNode5::<Box<[u8]>, (), 16>::empty();
+        let n16 = InnerNode16::<Box<[u8]>, (), 16>::empty();
+        let n32 = InnerNode32::<Box<[u8]>, (), 16>::empty();
+        let n64 = InnerNode64::<Box<[u8]>, (), 16>::empty();
+        let n256 = InnerNodeDirect::<Box<[u8]>, (), 16>::empty();
 
-        let n4_ptr = const_addr(&n4 as *const InnerNode4<Box<[u8]>, (), 16>);
-        let n16_ptr = const_addr(&n16 as *const InnerNode4<Box<[u8]>, (), 16>);
-        let n48_ptr = const_addr(&n48 as *const InnerNode4<Box<[u8]>, (), 16>);
-        let n256_ptr = const_addr(&n256 as *const InnerNode4<Box<[u8]>, (), 16>);
+        let n2_ptr = const_addr(&n2 as *const InnerNode2<Box<[u8]>, (), 16>);
+        let n5_ptr = const_addr(&n5 as *const InnerNode5<Box<[u8]>, (), 16>);
+        let n16_ptr = const_addr(&n16 as *const InnerNode16<Box<[u8]>, (), 16>);
+        let n32_ptr = const_addr(&n32 as *const InnerNode32<Box<[u8]>, (), 16>);
+        let n64_ptr = const_addr(&n64 as *const InnerNode64<Box<[u8]>, (), 16>);
+        let n256_ptr = const_addr(&n256 as *const InnerNodeDirect<Box<[u8]>, (), 16>);
 
         // Ensure that there are 3 bits of unused space in the node pointer because of
         // the alignment.
-        assert!(n4_ptr.trailing_zeros() >= 3);
+        assert!(n2_ptr.trailing_zeros() >= 3);
+        assert!(n5_ptr.trailing_zeros() >= 3);
         assert!(n16_ptr.trailing_zeros() >= 3);
-        assert!(n48_ptr.trailing_zeros() >= 3);
+        assert!(n32_ptr.trailing_zeros() >= 3);
+        assert!(n64_ptr.trailing_zeros() >= 3);
         assert!(n256_ptr.trailing_zeros() >= 3);
     }
 

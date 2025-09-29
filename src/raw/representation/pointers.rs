@@ -12,7 +12,8 @@ use core::{
 use crate::{
     allocator::{do_alloc, Allocator},
     raw::{
-        Header, InnerNode16, InnerNode4, InnerNode48, InnerNodeDirect, LeafNode, Node, NodeType,
+        Header, InnerNode16, InnerNode2, InnerNode32, InnerNode5, InnerNode64, InnerNodeDirect,
+        LeafNode, Node, NodeType,
     },
     tagged_pointer::TaggedPointer,
 };
@@ -324,9 +325,11 @@ macro_rules! impl_concrete_node_ptr {
 }
 
 impl_concrete_node_ptr!(
-    Node4 InnerNode4<K, V, PREFIX_LEN>;
+    Node2 InnerNode2<K, V, PREFIX_LEN>;
+    Node5 InnerNode5<K, V, PREFIX_LEN>;
     Node16 InnerNode16<K, V, PREFIX_LEN>;
-    Node48 InnerNode48<K, V, PREFIX_LEN>;
+    Node32 InnerNode32<K, V, PREFIX_LEN>;
+    Node64 InnerNode64<K, V, PREFIX_LEN>;
     Node256 InnerNodeDirect<K, V, PREFIX_LEN>;
 );
 
@@ -602,19 +605,19 @@ mod tests {
 
     #[test]
     fn opaque_node_ptr_is_correct() {
-        let mut n4 = InnerNode4::<Box<[u8]>, usize, 16>::empty();
+        let mut n2 = InnerNode2::<Box<[u8]>, usize, 16>::empty();
         let mut n16 = InnerNode16::<Box<[u8]>, usize, 16>::empty();
-        let mut n48 = InnerNode48::<Box<[u8]>, usize, 16>::empty();
+        let mut n32 = InnerNode32::<Box<[u8]>, usize, 16>::empty();
         let mut n256 = InnerNodeDirect::<Box<[u8]>, usize, 16>::empty();
 
-        let n4_ptr = NodePtr::from(&mut n4).to_opaque();
+        let n2_ptr = NodePtr::from(&mut n2).to_opaque();
         let n16_ptr = NodePtr::from(&mut n16).to_opaque();
-        let n48_ptr = NodePtr::from(&mut n48).to_opaque();
+        let n32_ptr = NodePtr::from(&mut n32).to_opaque();
         let n256_ptr = NodePtr::from(&mut n256).to_opaque();
 
-        assert!(n4_ptr.is::<InnerNode4<Box<[u8]>, usize, 16>>());
+        assert!(n2_ptr.is::<InnerNode2<Box<[u8]>, usize, 16>>());
         assert!(n16_ptr.is::<InnerNode16<Box<[u8]>, usize, 16>>());
-        assert!(n48_ptr.is::<InnerNode48<Box<[u8]>, usize, 16>>());
+        assert!(n32_ptr.is::<InnerNode32<Box<[u8]>, usize, 16>>());
         assert!(n256_ptr.is::<InnerNodeDirect<Box<[u8]>, usize, 16>>());
     }
 }

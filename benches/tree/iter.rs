@@ -1,6 +1,8 @@
 use std::{ffi::CString, ptr::NonNull};
 
-use blart::raw::{InnerNode, InnerNode16, InnerNode4, InnerNode48, InnerNodeDirect, NodePtr};
+use blart::raw::{
+    InnerNode, InnerNode16, InnerNode2, InnerNode32, InnerNode5, InnerNodeDirect, NodePtr,
+};
 use criterion::{criterion_group, measurement::Measurement, Criterion};
 use rand::{rngs::StdRng, seq::IndexedRandom, SeedableRng};
 
@@ -15,7 +17,7 @@ fn iter_node<const PREFIX_LEN: usize, M: Measurement, N: InnerNode<PREFIX_LEN>>(
     let bytes: Vec<_> = (0..=255u8).collect();
 
     let dangling_ptr =
-        unsafe { NodePtr::new(NonNull::<InnerNode48<_, _, PREFIX_LEN>>::dangling().as_ptr()) };
+        unsafe { NodePtr::new(NonNull::<InnerNode32<_, _, PREFIX_LEN>>::dangling().as_ptr()) };
     let dangling_opaque = dangling_ptr.to_opaque();
 
     let mut group = c.benchmark_group(format!("iter_node/{ty}"));
@@ -36,9 +38,11 @@ fn iter_node<const PREFIX_LEN: usize, M: Measurement, N: InnerNode<PREFIX_LEN>>(
 }
 
 fn bench(c: &mut Criterion) {
-    iter_node::<16, _, InnerNode4<CString, usize, 16>>(c, "n4", &[1, 4]);
+    iter_node::<16, _, InnerNode2<CString, usize, 16>>(c, "n2", &[2]);
+    iter_node::<16, _, InnerNode5<CString, usize, 16>>(c, "n5", &[3, 4, 5]);
     iter_node::<16, _, InnerNode16<CString, usize, 16>>(c, "n16", &[5, 12, 16]);
-    iter_node::<16, _, InnerNode48<CString, usize, 16>>(c, "n48", &[17, 32, 48]);
+    iter_node::<16, _, InnerNode32<CString, usize, 16>>(c, "n32", &[17, 24, 32]);
+    iter_node::<16, _, InnerNode32<CString, usize, 16>>(c, "n64", &[33, 48, 64]);
     iter_node::<16, _, InnerNodeDirect<CString, usize, 16>>(c, "n256", &[49, 100, 152, 204, 256]);
 
     let tree = dictionary_tree();

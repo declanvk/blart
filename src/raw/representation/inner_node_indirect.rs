@@ -57,12 +57,6 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize, const OTHER_SIZE: usize>
 
         let (keys, _) = value.initialized_portion();
 
-        assert_eq!(
-            keys.len(),
-            value.keys.len(),
-            "Node must be full to grow to node 48"
-        );
-
         for (index, key) in keys.iter().copied().enumerate() {
             // SAFETY: This `try_from` will not panic because index is guaranteed to
             // be 15 or less because of the length of the `InnerNode16.keys` array.
@@ -129,7 +123,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> fmt::Debug
     for InnerNodeIndirect<K, V, PREFIX_LEN, SIZE>
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("InnerNode48")
+        f.debug_struct("InnerNode32")
             .field("header", &self.header)
             .field("child_indices", &self.child_indices)
             .field("child_pointers", &self.child_pointers)
@@ -159,9 +153,47 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeIndirect<K, V, P
             maybe_uninit_slice_assume_init_ref(&self.child_pointers[..self.header.num_children()])
         }
     }
+
+    /// Grows or shrinks the node
+    fn change_block_size<const NEW_SIZE: usize>(
+        &self,
+    ) -> InnerNodeIndirect<K, V, PREFIX_LEN, NEW_SIZE> {
+        assert!(
+            self.header.num_children() <= NEW_SIZE,
+            "Cannot change InnerNodeIndirect<{}> to size {} when it has more than {} children. \
+             Currently has [{}] children.",
+            SIZE,
+            NEW_SIZE,
+            NEW_SIZE,
+            self.header.num_children()
+        );
+
+        let header = self.header.clone();
+        let mut child_pointers = [MaybeUninit::uninit(); NEW_SIZE];
+        let mut child_indices = [None; 256];
+
+        let num_children = header.num_children();
+
+        // Since we've asserted that `self.header.num_children() <= NEW_SIZE`, we know
+        // that the initialized values in the `self.child_pointers` array will be the
+        // first `num_children` slots.
+        child_pointers[..num_children].copy_from_slice(&self.child_pointers[..num_children]);
+
+        // For the `child_indices` array, we need to copy the whole thing, since its
+        // used as a byte lookup table. Based on the earlier information we know that
+        // the `Some(indices)` will all point to valid indices in the new
+        // `child_pointers` array.
+        child_indices.copy_from_slice(&self.child_indices);
+
+        InnerNodeIndirect {
+            header,
+            child_pointers,
+            child_indices,
+        }
+    }
 }
 
-// SAFETY: `InnerNode48` is `repr(C)` and has a `Header` as the first field
+// SAFETY: `InnerNode32` is `repr(C)` and has a `Header` as the first field
 unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K, V, PREFIX_LEN>
     for InnerNodeIndirect<K, V, PREFIX_LEN, SIZE>
 {
@@ -454,26 +486,49 @@ unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K,
     }
 }
 
-/// Node that references between 17 and 49 children.
-pub type InnerNode48<K, V, const PREFIX_LEN: usize> = InnerNodeIndirect<K, V, PREFIX_LEN, 48>;
+/// Node that references up to 32 children.
+pub type InnerNode32<K, V, const PREFIX_LEN: usize> = InnerNodeIndirect<K, V, PREFIX_LEN, 32>;
 
-impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode48<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode32<K, V, PREFIX_LEN> {
     type Key = K;
     type Value = V;
 
-    const TYPE: NodeType = NodeType::Node48;
+    const TYPE: NodeType = NodeType::Node32;
 }
 
-impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode48<K, V, PREFIX_LEN> {
-    type GrownNode = InnerNodeDirect<K, V, PREFIX_LEN>;
+impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode32<K, V, PREFIX_LEN> {
+    type GrownNode = InnerNode64<K, V, PREFIX_LEN>;
     type ShrunkNode = InnerNode16<K, V, PREFIX_LEN>;
+
+    fn grow(&self) -> Self::GrownNode {
+        self.change_block_size()
+    }
+
+    fn shrink(&self) -> Self::ShrunkNode {
+        self.into()
+    }
+}
+
+/// Node that references up to 64 children.
+pub type InnerNode64<K, V, const PREFIX_LEN: usize> = InnerNodeIndirect<K, V, PREFIX_LEN, 64>;
+
+impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode64<K, V, PREFIX_LEN> {
+    type Key = K;
+    type Value = V;
+
+    const TYPE: NodeType = NodeType::Node64;
+}
+
+impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode64<K, V, PREFIX_LEN> {
+    type GrownNode = InnerNodeDirect<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode32<K, V, PREFIX_LEN>;
 
     fn grow(&self) -> Self::GrownNode {
         self.into()
     }
 
     fn shrink(&self) -> Self::ShrunkNode {
-        self.into()
+        self.change_block_size()
     }
 }
 
@@ -535,7 +590,7 @@ mod tests {
 
     #[test]
     fn lookup() {
-        let mut n = InnerNode48::<Box<[u8]>, (), 16>::empty();
+        let mut n = InnerNode32::<Box<[u8]>, (), 16>::empty();
         let mut l1 = LeafNode::with_no_siblings(Box::from([]), ());
         let mut l2 = LeafNode::with_no_siblings(Box::from([]), ());
         let mut l3 = LeafNode::with_no_siblings(Box::from([]), ());
@@ -562,23 +617,23 @@ mod tests {
 
     #[test]
     fn write_child() {
-        inner_node_write_child_test(InnerNode48::<_, _, 16>::empty(), 48)
+        inner_node_write_child_test(InnerNode32::<_, _, 16>::empty(), 32)
     }
 
     #[test]
     fn remove_child() {
-        inner_node_remove_child_test(InnerNode48::<_, _, 16>::empty(), 48)
+        inner_node_remove_child_test(InnerNode32::<_, _, 16>::empty(), 32)
     }
 
     #[test]
     #[should_panic]
     fn write_child_full_panic() {
-        inner_node_write_child_test(InnerNode48::<_, _, 16>::empty(), 49);
+        inner_node_write_child_test(InnerNode32::<_, _, 16>::empty(), 33);
     }
 
     #[test]
     fn grow() {
-        let mut n48 = InnerNode48::<Box<[u8]>, (), 16>::empty();
+        let mut n32 = InnerNode32::<Box<[u8]>, (), 16>::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
@@ -586,11 +641,11 @@ mod tests {
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
 
-        n48.write_child(3, l1_ptr);
-        n48.write_child(123, l2_ptr);
-        n48.write_child(1, l3_ptr);
+        n32.write_child(3, l1_ptr);
+        n32.write_child(123, l2_ptr);
+        n32.write_child(1, l3_ptr);
 
-        let n256 = n48.grow();
+        let n256 = n32.grow();
 
         assert_eq!(n256.lookup_child(3), Some(l1_ptr));
         assert_eq!(n256.lookup_child(123), Some(l2_ptr));
@@ -600,23 +655,23 @@ mod tests {
 
     #[test]
     fn shrink() {
-        inner_node_shrink_test(InnerNode48::<_, _, 16>::empty(), 16);
+        inner_node_shrink_test(InnerNode32::<_, _, 16>::empty(), 16);
     }
 
     #[test]
     #[should_panic = "Cannot shrink a InnerNodeIndirect when it has more than 16 children. \
                       Currently has [17] children."]
     fn shrink_too_many_children_panic() {
-        inner_node_shrink_test(InnerNode48::<_, _, 16>::empty(), 17);
+        inner_node_shrink_test(InnerNode32::<_, _, 16>::empty(), 17);
     }
 
     #[test]
     fn min_max() {
-        inner_node_min_max_test(InnerNode48::<_, _, 16>::empty(), 48);
+        inner_node_min_max_test(InnerNode32::<_, _, 16>::empty(), 32);
     }
 
-    fn fixture() -> FixtureReturn<InnerNode48<Box<[u8]>, (), 16>, 4> {
-        let mut n4 = InnerNode48::empty();
+    fn fixture() -> FixtureReturn<InnerNode32<Box<[u8]>, (), 16>, 4> {
+        let mut n2 = InnerNode32::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
@@ -626,12 +681,12 @@ mod tests {
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-        n4.write_child(3, l1_ptr);
-        n4.write_child(255, l2_ptr);
-        n4.write_child(0u8, l3_ptr);
-        n4.write_child(85, l4_ptr);
+        n2.write_child(3, l1_ptr);
+        n2.write_child(255, l2_ptr);
+        n2.write_child(0u8, l3_ptr);
+        n2.write_child(85, l4_ptr);
 
-        (n4, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
+        (n2, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
     }
 
     #[test]
@@ -666,7 +721,7 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNode48<K, V, PREFIX_LEN>,
+            node: &InnerNode32<K, V, PREFIX_LEN>,
             bound: impl RangeBounds<u8>,
             expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
         ) {
@@ -714,8 +769,8 @@ mod tests {
         );
     }
 
-    fn fixture_empty_edges() -> FixtureReturn<InnerNode48<Box<[u8]>, (), 16>, 4> {
-        let mut n4 = InnerNode48::empty();
+    fn fixture_empty_edges() -> FixtureReturn<InnerNode32<Box<[u8]>, (), 16>, 4> {
+        let mut n2 = InnerNode32::empty();
         let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
         let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
@@ -725,12 +780,12 @@ mod tests {
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-        n4.write_child(3, l1_ptr);
-        n4.write_child(254, l2_ptr);
-        n4.write_child(2u8, l3_ptr);
-        n4.write_child(85, l4_ptr);
+        n2.write_child(3, l1_ptr);
+        n2.write_child(254, l2_ptr);
+        n2.write_child(2u8, l3_ptr);
+        n2.write_child(85, l4_ptr);
 
-        (n4, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
+        (n2, [l1, l2, l3, l4], [l1_ptr, l2_ptr, l3_ptr, l4_ptr])
     }
 
     #[test]
@@ -739,7 +794,7 @@ mod tests {
 
         #[track_caller]
         fn check<K, V, const PREFIX_LEN: usize, const N: usize>(
-            node: &InnerNode48<K, V, PREFIX_LEN>,
+            node: &InnerNode32<K, V, PREFIX_LEN>,
             bound: impl RangeBounds<u8>,
             expected_pairs: [(u8, OpaqueNodePtr<K, V, PREFIX_LEN>); N],
         ) {

@@ -2,8 +2,8 @@ use alloc::{boxed::Box, string::String};
 
 use crate::{
     raw::{
-        search_unchecked, InnerNode16, InnerNode4, InnerNode48, InnerNodeCommon, InnerNodeDirect,
-        LeafNode, NodePtr, OpaqueNodePtr,
+        search_unchecked, InnerNode16, InnerNode2, InnerNode32, InnerNode5, InnerNode64,
+        InnerNodeCommon, InnerNodeDirect, LeafNode, NodePtr, OpaqueNodePtr,
     },
     testing::{generate_key_with_prefix, swap, PrefixExpansion},
     TreeMap,
@@ -18,7 +18,7 @@ fn lookup_on_non_copy_leaf() {
     let l1_ptr: OpaqueNodePtr<Box<[u8]>, String, 16> = NodePtr::from(&mut l1).to_opaque();
     let l2_ptr = NodePtr::from(&mut l2).to_opaque();
 
-    let mut inner_node = InnerNode4::from_prefix(&[1, 2], 2);
+    let mut inner_node = InnerNode2::from_prefix(&[1, 2], 2);
 
     // Update inner node prefix and child slots
     inner_node.write_child(3, l1_ptr);
@@ -58,24 +58,18 @@ fn lookup_on_leaf() {
 }
 
 #[test]
-fn lookup_on_full_node4() {
+fn lookup_on_full_node2() {
     let mut l1 = LeafNode::with_no_siblings(Box::from([1, 2, 1]), 121);
     let mut l2 = LeafNode::with_no_siblings(Box::from([1, 2, 2]), 122);
-    let mut l3 = LeafNode::with_no_siblings(Box::from([1, 2, 3]), 123);
-    let mut l4 = LeafNode::with_no_siblings(Box::from([1, 2, 4]), 124);
 
     let l1_ptr: OpaqueNodePtr<Box<[u8]>, i32, 16> = NodePtr::from(&mut l1).to_opaque();
     let l2_ptr = NodePtr::from(&mut l2).to_opaque();
-    let l3_ptr = NodePtr::from(&mut l3).to_opaque();
-    let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-    let mut inner_node = InnerNode4::from_prefix(&[1, 2], 2);
+    let mut inner_node = InnerNode2::from_prefix(&[1, 2], 2);
 
     // Update inner node prefix and child slots
     inner_node.write_child(1, l1_ptr);
     inner_node.write_child(2, l2_ptr);
-    inner_node.write_child(3, l3_ptr);
-    inner_node.write_child(4, l4_ptr);
 
     let root = NodePtr::from(&mut inner_node).to_opaque();
 
@@ -97,20 +91,6 @@ fn lookup_on_full_node4() {
                 .value_ref(),
             &122
         );
-        assert_eq!(
-            search_unchecked(root, [1, 2, 3].as_ref())
-                .unwrap()
-                .read()
-                .value_ref(),
-            &123
-        );
-        assert_eq!(
-            search_unchecked(root, [1, 2, 4].as_ref())
-                .unwrap()
-                .read()
-                .value_ref(),
-            &124
-        );
 
         assert!(search_unchecked(root, [].as_ref()).is_none());
         assert!(search_unchecked(root, [1, 2].as_ref()).is_none());
@@ -121,15 +101,19 @@ fn lookup_on_full_node4() {
 
 #[test]
 fn lookup_on_empty_nodes() {
-    let mut n4 = InnerNode4::<Box<[u8]>, (), 16>::empty();
+    let mut n2 = InnerNode2::<Box<[u8]>, (), 16>::empty();
+    let mut n5 = InnerNode5::<Box<[u8]>, (), 16>::empty();
     let mut n16 = InnerNode16::empty();
-    let mut n48 = InnerNode48::empty();
+    let mut n32 = InnerNode32::empty();
+    let mut n64 = InnerNode64::empty();
     let mut n256 = InnerNodeDirect::empty();
 
     let roots = vec![
-        NodePtr::from(&mut n4).to_opaque(),
+        NodePtr::from(&mut n2).to_opaque(),
+        NodePtr::from(&mut n5).to_opaque(),
         NodePtr::from(&mut n16).to_opaque(),
-        NodePtr::from(&mut n48).to_opaque(),
+        NodePtr::from(&mut n32).to_opaque(),
+        NodePtr::from(&mut n64).to_opaque(),
         NodePtr::from(&mut n256).to_opaque(),
     ];
 
@@ -212,7 +196,7 @@ fn lookup_on_node16() {
 }
 
 #[test]
-fn lookup_on_node48() {
+fn lookup_on_node32() {
     let mut l1 = LeafNode::with_no_siblings(Box::from([1, 2, 1]), 121);
     let mut l2 = LeafNode::with_no_siblings(Box::from([1, 2, 2]), 122);
     let mut l3 = LeafNode::with_no_siblings(Box::from([1, 2, 3]), 123);
@@ -223,7 +207,7 @@ fn lookup_on_node48() {
     let l3_ptr = NodePtr::from(&mut l3).to_opaque();
     let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-    let mut inner_node = InnerNode48::from_prefix(&[1, 2], 2);
+    let mut inner_node = InnerNode32::from_prefix(&[1, 2], 2);
 
     // Update inner node prefix and child slots
     inner_node.write_child(1, l1_ptr);
@@ -336,11 +320,11 @@ fn lookup_on_node256() {
 }
 
 #[test]
-fn lookup_on_n16_n4_layer_tree() {
+fn lookup_on_n5_n2_layer_tree() {
     // ┌──────────┬────────┐     ┌──────────┬────────┐     ┌───────┬──────────────┐
     // │  Prefix  │  1,2   │  ┌─▶│  Prefix  │  5,6   │  ┌─▶│ Type  │     leaf     │
     // ├──────────┼────────┤  │  ├──────────┼────────┤  │  ├───────┼──────────────┤
-    // │   Type   │  n16   │  │  │   Type   │   n4   │  │  │  Key  │ 1,2,3,5,6,1  │
+    // │   Type   │  n5    │  │  │   Type   │   n2   │  │  │  Key  │ 1,2,3,5,6,1  │
     // ├──────────┼────────┤  │  ├──────────┼────────┤  │  ├───────┼──────────────┤
     // │          │   3    │──┘  │          │   1    │──┘  │ Value │    123561    │
     // │ Children ├────────┤     │ Children ├────────┤     └───────┴──────────────┘
@@ -349,7 +333,7 @@ fn lookup_on_n16_n4_layer_tree() {
     //                        │  ┌──────────┬────────┐     ├───────┼──────────────┤
     //                        └─▶│  Prefix  │  7,8   │     │  Key  │ 1,2,3,5,6,2  │
     //                           ├──────────┼────────┤     ├───────┼──────────────┤
-    //                           │   Type   │   n4   │     │ Value │    124784    │
+    //                           │   Type   │   n2   │     │ Value │    124784    │
     //                           ├──────────┼────────┤     └───────┴──────────────┘
     //                           │          │   3    │──┐  ┌───────┬──────────────┐
     //                           │ Children ├────────┤  └─▶│ Type  │     leaf     │
@@ -376,24 +360,24 @@ fn lookup_on_n16_n4_layer_tree() {
     let l3_ptr = NodePtr::from(&mut l3).to_opaque();
     let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-    let mut n4_left = InnerNode4::from_prefix(&[5, 6], 2);
-    let mut n4_right = InnerNode4::from_prefix(&[7, 8], 2);
-    let mut n16 = InnerNode16::from_prefix(&[1, 2], 2);
+    let mut n2_left = InnerNode2::from_prefix(&[5, 6], 2);
+    let mut n2_right = InnerNode2::from_prefix(&[7, 8], 2);
+    let mut n5 = InnerNode5::from_prefix(&[1, 2], 2);
 
     // Update inner node prefix and child slots
-    n4_left.write_child(1, l1_ptr);
-    n4_left.write_child(2, l2_ptr);
+    n2_left.write_child(1, l1_ptr);
+    n2_left.write_child(2, l2_ptr);
 
-    n4_right.write_child(3, l3_ptr);
-    n4_right.write_child(4, l4_ptr);
+    n2_right.write_child(3, l3_ptr);
+    n2_right.write_child(4, l4_ptr);
 
-    let n4_left_ptr = NodePtr::from(&mut n4_left).to_opaque();
-    let n4_right_ptr = NodePtr::from(&mut n4_right).to_opaque();
+    let n2_left_ptr = NodePtr::from(&mut n2_left).to_opaque();
+    let n2_right_ptr = NodePtr::from(&mut n2_right).to_opaque();
 
-    n16.write_child(3, n4_left_ptr);
-    n16.write_child(4, n4_right_ptr);
+    n5.write_child(3, n2_left_ptr);
+    n5.write_child(4, n2_right_ptr);
 
-    let root = NodePtr::from(&mut n16).to_opaque();
+    let root = NodePtr::from(&mut n5).to_opaque();
 
     // SAFETY: The references returned from the `search` function only live for the
     // scope of this `unsafe` block, which is shorter that the lifetime of the
@@ -445,7 +429,7 @@ fn lookup_on_n16_n4_layer_tree() {
 }
 
 #[test]
-fn lookup_on_n48_n4_layer_tree() {
+fn lookup_on_n32_n2_layer_tree() {
     let mut l1 = LeafNode::with_no_siblings(Box::from([1, 2, 3, 5, 6, 1]), 123561);
     let mut l2 = LeafNode::with_no_siblings(Box::from([1, 2, 3, 5, 6, 2]), 123562);
     let mut l3 = LeafNode::with_no_siblings(Box::from([1, 2, 4, 7, 8, 3]), 124783);
@@ -456,24 +440,24 @@ fn lookup_on_n48_n4_layer_tree() {
     let l3_ptr = NodePtr::from(&mut l3).to_opaque();
     let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-    let mut n4_left = InnerNode4::from_prefix(&[5, 6], 2);
-    let mut n4_right = InnerNode4::from_prefix(&[7, 8], 2);
-    let mut n48 = InnerNode4::from_prefix(&[1, 2], 2);
+    let mut n2_left = InnerNode2::from_prefix(&[5, 6], 2);
+    let mut n2_right = InnerNode2::from_prefix(&[7, 8], 2);
+    let mut n32 = InnerNode2::from_prefix(&[1, 2], 2);
 
     // Update inner node prefix and child slots
-    n4_left.write_child(1, l1_ptr);
-    n4_left.write_child(2, l2_ptr);
+    n2_left.write_child(1, l1_ptr);
+    n2_left.write_child(2, l2_ptr);
 
-    n4_right.write_child(3, l3_ptr);
-    n4_right.write_child(4, l4_ptr);
+    n2_right.write_child(3, l3_ptr);
+    n2_right.write_child(4, l4_ptr);
 
-    let n4_left_ptr = NodePtr::from(&mut n4_left).to_opaque();
-    let n4_right_ptr = NodePtr::from(&mut n4_right).to_opaque();
+    let n2_left_ptr = NodePtr::from(&mut n2_left).to_opaque();
+    let n2_right_ptr = NodePtr::from(&mut n2_right).to_opaque();
 
-    n48.write_child(3, n4_left_ptr);
-    n48.write_child(4, n4_right_ptr);
+    n32.write_child(3, n2_left_ptr);
+    n32.write_child(4, n2_right_ptr);
 
-    let root = NodePtr::from(&mut n48).to_opaque();
+    let root = NodePtr::from(&mut n32).to_opaque();
 
     // SAFETY: The references returned from the `search` function only live for the
     // scope of this `unsafe` block, which is shorter that the lifetime of the
@@ -525,7 +509,7 @@ fn lookup_on_n48_n4_layer_tree() {
 }
 
 #[test]
-fn lookup_on_n256_n4_layer_tree() {
+fn lookup_on_n256_n2_layer_tree() {
     let mut l1 = LeafNode::with_no_siblings(Box::from([1, 2, 3, 5, 6, 1]), 123561);
     let mut l2 = LeafNode::with_no_siblings(Box::from([1, 2, 3, 5, 6, 2]), 123562);
     let mut l3 = LeafNode::with_no_siblings(Box::from([1, 2, 4, 7, 8, 3]), 124783);
@@ -536,22 +520,22 @@ fn lookup_on_n256_n4_layer_tree() {
     let l3_ptr = NodePtr::from(&mut l3).to_opaque();
     let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-    let mut n4_left = InnerNode4::from_prefix(&[5, 6], 2);
-    let mut n4_right = InnerNode4::from_prefix(&[7, 8], 2);
+    let mut n2_left = InnerNode2::from_prefix(&[5, 6], 2);
+    let mut n2_right = InnerNode2::from_prefix(&[7, 8], 2);
     let mut n256 = InnerNodeDirect::from_prefix(&[1, 2], 2);
 
     // Update inner node prefix and child slots
-    n4_left.write_child(1, l1_ptr);
-    n4_left.write_child(2, l2_ptr);
+    n2_left.write_child(1, l1_ptr);
+    n2_left.write_child(2, l2_ptr);
 
-    n4_right.write_child(3, l3_ptr);
-    n4_right.write_child(4, l4_ptr);
+    n2_right.write_child(3, l3_ptr);
+    n2_right.write_child(4, l4_ptr);
 
-    let n4_left_ptr = NodePtr::from(&mut n4_left).to_opaque();
-    let n4_right_ptr = NodePtr::from(&mut n4_right).to_opaque();
+    let n2_left_ptr = NodePtr::from(&mut n2_left).to_opaque();
+    let n2_right_ptr = NodePtr::from(&mut n2_right).to_opaque();
 
-    n256.write_child(3, n4_left_ptr);
-    n256.write_child(4, n4_right_ptr);
+    n256.write_child(3, n2_left_ptr);
+    n256.write_child(4, n2_right_ptr);
 
     let root = NodePtr::from(&mut n256).to_opaque();
 
@@ -605,7 +589,7 @@ fn lookup_on_n256_n4_layer_tree() {
 }
 
 #[test]
-fn lookup_on_n4_n4_layer_tree() {
+fn lookup_on_n2_n2_layer_tree() {
     let mut l1 = LeafNode::with_no_siblings(Box::from([1, 2, 3, 5, 6, 1]), 123561);
     let mut l2 = LeafNode::with_no_siblings(Box::from([1, 2, 3, 5, 6, 2]), 123562);
     let mut l3 = LeafNode::with_no_siblings(Box::from([1, 2, 4, 7, 8, 3]), 124783);
@@ -616,24 +600,24 @@ fn lookup_on_n4_n4_layer_tree() {
     let l3_ptr = NodePtr::from(&mut l3).to_opaque();
     let l4_ptr = NodePtr::from(&mut l4).to_opaque();
 
-    let mut n4_left = InnerNode4::from_prefix(&[5, 6], 2);
-    let mut n4_right = InnerNode4::from_prefix(&[7, 8], 2);
-    let mut n4 = InnerNode4::from_prefix(&[1, 2], 2);
+    let mut n2_left = InnerNode2::from_prefix(&[5, 6], 2);
+    let mut n2_right = InnerNode2::from_prefix(&[7, 8], 2);
+    let mut n2 = InnerNode2::from_prefix(&[1, 2], 2);
 
     // Update inner node prefix and child slots
-    n4_left.write_child(1, l1_ptr);
-    n4_left.write_child(2, l2_ptr);
+    n2_left.write_child(1, l1_ptr);
+    n2_left.write_child(2, l2_ptr);
 
-    n4_right.write_child(3, l3_ptr);
-    n4_right.write_child(4, l4_ptr);
+    n2_right.write_child(3, l3_ptr);
+    n2_right.write_child(4, l4_ptr);
 
-    let n4_left_ptr = NodePtr::from(&mut n4_left).to_opaque();
-    let n4_right_ptr = NodePtr::from(&mut n4_right).to_opaque();
+    let n2_left_ptr = NodePtr::from(&mut n2_left).to_opaque();
+    let n2_right_ptr = NodePtr::from(&mut n2_right).to_opaque();
 
-    n4.write_child(3, n4_left_ptr);
-    n4.write_child(4, n4_right_ptr);
+    n2.write_child(3, n2_left_ptr);
+    n2.write_child(4, n2_right_ptr);
 
-    let root = NodePtr::from(&mut n4).to_opaque();
+    let root = NodePtr::from(&mut n2).to_opaque();
 
     // SAFETY: The references returned from the `search` function only live for the
     // scope of this `unsafe` block, which is shorter that the lifetime of the

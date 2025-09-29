@@ -51,7 +51,7 @@ fn delete_entire_small_tree() {
 
     let mut root: OpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
 
-    assert_eq!(root.node_type(), NodeType::Node4);
+    assert_eq!(root.node_type(), NodeType::Node2);
 
     unsafe {
         assert!(search_for_delete_point(root, [1, 2, 3, 4, 5, 6, 7].as_ref()).is_none());
@@ -159,12 +159,12 @@ fn delete_one_entry_n16_remains() {
 }
 
 #[test]
-fn delete_one_entry_n48_shrinks() {
+fn delete_one_entry_n32_shrinks() {
     let entries_it = (1..=17).map(|value| (Box::<[u8]>::from(&[1, 2, 3, value, 5, 6][..]), value));
 
     let mut root: OpaqueNodePtr<Box<[u8]>, u8, 16> = setup_tree_from_entries(entries_it);
 
-    assert_eq!(root.node_type(), NodeType::Node48);
+    assert_eq!(root.node_type(), NodeType::Node32);
 
     unsafe {
         let delete_result = search_for_delete_point(root, [1, 2, 3, 9, 5, 6].as_ref())
@@ -187,7 +187,7 @@ fn delete_one_entry_n48_shrinks() {
 
 #[test]
 fn delete_one_entry_n256_shrinks() {
-    let entries_it = (1..=49).map(|value| (Box::<[u8]>::from(&[1, 2, 3, value, 5, 6][..]), value));
+    let entries_it = (1..=65).map(|value| (Box::<[u8]>::from(&[1, 2, 3, value, 5, 6][..]), value));
 
     let mut root: OpaqueNodePtr<Box<[u8]>, u8, 16> = setup_tree_from_entries(entries_it);
 
@@ -204,7 +204,7 @@ fn delete_one_entry_n256_shrinks() {
     assert_eq!(delete.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 24, 5, 6]);
 
     root = delete.new_root.unwrap();
-    assert_eq!(root.node_type(), NodeType::Node48);
+    assert_eq!(root.node_type(), NodeType::Node64);
 
     unsafe { deallocate_tree(root, &Global) };
 }
@@ -240,7 +240,7 @@ fn delete_minimum_entire_small_tree() {
 
     let mut root: OpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
 
-    assert_eq!(root.node_type(), NodeType::Node4);
+    assert_eq!(root.node_type(), NodeType::Node2);
 
     let d1 = unsafe { find_minimum_to_delete(root).apply(root, &Global) };
     assert_eq!(d1.deleted_leaf.value_ref(), &'A');
@@ -312,7 +312,7 @@ fn delete_maximum_entire_small_tree() {
 
     let mut root: OpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
 
-    assert_eq!(root.node_type(), NodeType::Node4);
+    assert_eq!(root.node_type(), NodeType::Node2);
 
     let d1 = unsafe { find_maximum_to_delete(root).apply(root, &Global) };
     assert_eq!(d1.deleted_leaf.value_ref(), &'B');
