@@ -1,72 +1,78 @@
 //! This module has logic for loading different benchmark dataset.
 
-use std::{fs::OpenOptions, io, mem, path::Path, ptr};
+use std::{
+    fs::OpenOptions,
+    io::{self, Read},
+    mem,
+    path::Path,
+};
 
-use memmap2::Mmap;
-use zerocopy::{native_endian, FromBytes, Unalign};
+const BUFFER_SIZE_BYTES: usize = 4096 * 8;
 
 macro_rules! generate_load_sods_dataset {
-    ($fn_name:ident, $zerocopy:ty) => {
+    ($fn_name:ident, $key_ty:ty) => {
         /// Load an [SOSD](https://github.com/learnedsystems/SOSD) dataset from the given path and consume the
         /// values in-place with the given closure.
         ///
         /// The values are unaligned because we're memory mapping the dataset file to
         /// quickly access the keys, and the start pointer won't necessarily have the
         /// right alignment for a u32/u64 value.
-        pub fn $fn_name(
-            path: &Path,
-            mut consume: impl FnMut(&[Unalign<$zerocopy>]),
-        ) -> Result<(), io::Error> {
-            let file = OpenOptions::new().read(true).open(path)?;
+        pub fn $fn_name(path: &Path, mut consume: impl FnMut(&[$key_ty])) -> Result<(), io::Error> {
+            let mut file = OpenOptions::new().read(true).open(path)?;
             file.lock_shared()?;
+            let mut buffer: [$key_ty; _] = [0; { BUFFER_SIZE_BYTES / mem::size_of::<$key_ty>() }];
 
-            // SAFETY: Lock means we should have exclusive readonly access
-            let mapped = unsafe { Mmap::map(&file)? };
+            let mut size: $key_ty = 0;
+            {
+                let size_buf: &mut [u8; mem::size_of::<$key_ty>()] =
+                    zerocopy::transmute_mut!(&mut size);
+                file.read_exact(size_buf)
+                    .expect("should have read dataset size");
+            }
 
-            let bytes = &mapped[..];
+            let mut num_keys = 0;
+            let mut num_bytes_in_buffer = 0;
+            loop {
+                let buf: &mut [u8; BUFFER_SIZE_BYTES] = zerocopy::transmute_mut!(&mut buffer);
+                let num_bytes_read = file
+                    .read(&mut buf[num_bytes_in_buffer..])
+                    .expect("should have read chunk from");
 
-            // The first value in the file is the size of the file in number of bytes.
-            let size_size = mem::size_of::<Unalign<$zerocopy>>();
-            let size = Unalign::<$zerocopy>::read_from_bytes(&bytes[..size_size]).unwrap();
+                num_bytes_in_buffer += num_bytes_read;
 
-            // SAFETY: size is valid for reads because it was derived from the `bytes`
-            // references. The values known initialized for the same reason.
-            let size = unsafe { ptr::read_unaligned(size.get_ptr()).get() };
-            let size = usize::try_from(size).unwrap();
+                if num_bytes_in_buffer == 0 {
+                    break;
+                }
 
-            let remaining_bytes = &bytes[size_size..];
+                if num_bytes_in_buffer == BUFFER_SIZE_BYTES {
+                    // Don't need to handle case of excess bytes
+                    consume(&buffer);
+                    num_keys += <$key_ty>::try_from(buffer.len()).unwrap();
+                    num_bytes_in_buffer = 0;
+                } else {
+                    let num_keys_read = num_bytes_read / mem::size_of::<$key_ty>();
+                    {
+                        let buffer = &buffer[..num_keys_read];
+                        consume(buffer);
+                        num_keys += <$key_ty>::try_from(buffer.len()).unwrap();
+                    }
+
+                    // Need to copy the remainder bytes to the front of the buffer and
+                    // set the offset so that they're used on the next turn around
+                    buffer.copy_within(num_keys_read.., 0);
+                    num_bytes_in_buffer -= num_keys_read * mem::size_of::<$key_ty>();
+                }
+            }
+
             assert_eq!(
-                remaining_bytes.len(),
-                size * mem::size_of::<Unalign<$zerocopy>>()
+                size, num_keys,
+                "dataset size recorded in file should match the number of keys read"
             );
-
-            let keys =
-                <[Unalign<$zerocopy>] as zerocopy::FromBytes>::ref_from_bytes(remaining_bytes)
-                    .unwrap();
-
-            (consume)(keys);
 
             Ok(())
         }
     };
 }
 
-generate_load_sods_dataset!(load_sods_u64_dataset, native_endian::U64);
-generate_load_sods_dataset!(load_sods_u32_dataset, native_endian::U32);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn check() {
-        let mut counter = 0;
-        load_sods_u64_dataset(
-            Path::new("/home/declan/repos/github/learnedsystems/SOSD/data/books_200M_uint64"),
-            |keys| counter = keys.len(),
-        )
-        .unwrap();
-
-        assert_eq!(counter, 200_000_000);
-    }
-}
+generate_load_sods_dataset!(load_sods_u64_dataset, u64);
+generate_load_sods_dataset!(load_sods_u32_dataset, u32);

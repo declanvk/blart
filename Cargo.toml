@@ -1,6 +1,9 @@
 [workspace]
 members = [".", "analysis"]
 
+[workspace.dependencies]
+zerocopy = "0.8.26"
+
 [package]
 name = "blart"
 version = "0.6.0"
@@ -28,7 +31,7 @@ autobenches = false
 
 [dependencies]
 paste = "1.0.15"
-zerocopy = "0.8.26"
+zerocopy = { workspace = true }
 
 [features]
 # Make sure to update the crate documentation for each feature

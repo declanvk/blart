@@ -23,7 +23,7 @@ fn main() {
     let mut keys = vec![];
     let start = Instant::now();
     load_sods_u64_dataset(&args.path, |k| {
-        keys.extend(k.into_iter().map(|key| key.get().get()));
+        keys.extend(k.into_iter().copied());
     })
     .unwrap();
     let load_time = start.elapsed();
