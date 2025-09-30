@@ -181,7 +181,11 @@ impl Add for LeafStats {
 pub struct FixedOrderNodeStats(BTreeMap<InnerNodeType, InnerNodeStats>);
 
 impl FixedOrderNodeStats {
-    /// Lookup the inner node stats for a specific inner node kind.
+    /// Retrieve the associated [`InnerNodeStats`] if any have been recorded by
+    /// the [`TreeStatsCollector`] visitor.
+    ///
+    /// If there are no inner nodes of the given [`InnerNodeType`], this function
+    /// will return `None`.
     pub fn get(&self, node_kind: InnerNodeType) -> Option<&InnerNodeStats> {
         self.0.get(&node_kind)
     }
