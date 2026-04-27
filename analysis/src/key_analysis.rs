@@ -66,8 +66,7 @@ impl CalculateInnerNodeDist {
     /// This function also assumes that there are no key is a prefix of any
     /// other key in the list, other it may panic.
     fn ingest<K: AsBytes>(&mut self, keys: impl IntoIterator<Item = K>) {
-        let mut keys = keys.into_iter();
-        while let Some(key) = keys.next() {
+        for key in keys {
             let key_bytes = key.as_bytes();
 
             let prefix_length = self.calculate_longest_common_prefix(key_bytes);
@@ -120,7 +119,7 @@ impl CalculateInnerNodeDist {
             // the shorter key will always go before the longer key, so we only need to
             // check if `last_key_bytes` is the prefix.
             assert!(
-                !new_key_bytes.starts_with(&last_key_bytes),
+                !new_key_bytes.starts_with(last_key_bytes),
                 "no prefixed keys allowed. {last_key_bytes:?} {new_key_bytes:?}"
             );
         } else {
@@ -432,7 +431,7 @@ impl TryFrom<usize> for InnerNodeWidth {
     type Error = WidthTryFromIntError;
 
     fn try_from(width: usize) -> Result<Self, Self::Error> {
-        Self::new(width).ok_or_else(|| WidthTryFromIntError { width })
+        Self::new(width).ok_or(WidthTryFromIntError { width })
     }
 }
 
@@ -508,10 +507,7 @@ impl InnerNodeWidthAssignment {
     ) -> Option<Self> {
         let widths = widths.into();
         let kinds = kinds.into();
-        let contains_256_width = widths
-            .as_ref()
-            .iter()
-            .any(|width| *width == InnerNodeWidth::MAX);
+        let contains_256_width = widths.as_ref().contains(&InnerNodeWidth::MAX);
         let is_sorted = widths.as_ref().is_sorted();
         if contains_256_width || !is_sorted {
             return None;
@@ -595,9 +591,7 @@ fn cost_between(
     // extension would be to calculate some weighted score that also consider
     // relative operation speed, since lookup (and maybe update) should be faster
     // for the `ChildOnlyCompressed` node kind.
-    let total_cost = (bytes_per_node * num_nodes) as f64;
-
-    total_cost
+    (bytes_per_node * num_nodes) as f64
 }
 
 #[cfg(test)]

@@ -1,78 +1,193 @@
 //! This module has logic for loading different benchmark dataset.
 
-use std::{
-    fs::OpenOptions,
-    io::{self, Read},
-    mem,
-    path::Path,
+use std::{cmp, ffi::CString, fmt, str::FromStr};
+
+use fastrand::Rng;
+
+mod cstring;
+mod sosd;
+
+pub use self::{
+    cstring::{cstring_dataset_count, load_cstring_dataset, CollectedCStrings},
+    sosd::{load_sosd_u32_dataset, load_sosd_u64_dataset, sosd_u64_dataset_size},
 };
+
+/// An enum representing the kind of benchmark dataset
+#[derive(Debug, Copy, Clone)]
+pub enum DatasetKind {
+    /// An SOSD dataset composed of fixed-size u64 keys
+    SosdU64,
+    /// A dataset composed of string terminated by null-bytes
+    CString,
+}
+
+impl DatasetKind {
+    pub fn to_str(self) -> &'static str {
+        match self {
+            DatasetKind::SosdU64 => "sosd-u64",
+            DatasetKind::CString => "cstring",
+        }
+    }
+}
+
+impl FromStr for DatasetKind {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "sosd-u64" => Self::SosdU64,
+            "cstring" => Self::CString,
+            other => anyhow::bail!("Unknown dataset kind [{other}]"),
+        })
+    }
+}
+
+impl fmt::Display for DatasetKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        <str as fmt::Display>::fmt(self.to_str(), f)
+    }
+}
 
 const BUFFER_SIZE_BYTES: usize = 4096 * 8;
 
-macro_rules! generate_load_sods_dataset {
-    ($fn_name:ident, $key_ty:ty) => {
-        /// Load an [SOSD](https://github.com/learnedsystems/SOSD) dataset from the given path and consume the
-        /// values in-place with the given closure.
-        ///
-        /// The values are unaligned because we're memory mapping the dataset file to
-        /// quickly access the keys, and the start pointer won't necessarily have the
-        /// right alignment for a u32/u64 value.
-        pub fn $fn_name(path: &Path, mut consume: impl FnMut(&[$key_ty])) -> Result<(), io::Error> {
-            let mut file = OpenOptions::new().read(true).open(path)?;
-            file.lock_shared()?;
-            let mut buffer: [$key_ty; _] = [0; { BUFFER_SIZE_BYTES / mem::size_of::<$key_ty>() }];
-
-            let mut size: $key_ty = 0;
-            {
-                let size_buf: &mut [u8; mem::size_of::<$key_ty>()] =
-                    zerocopy::transmute_mut!(&mut size);
-                file.read_exact(size_buf)
-                    .expect("should have read dataset size");
-            }
-
-            let mut num_keys = 0;
-            let mut num_bytes_in_buffer = 0;
-            loop {
-                let buf: &mut [u8; BUFFER_SIZE_BYTES] = zerocopy::transmute_mut!(&mut buffer);
-                let num_bytes_read = file
-                    .read(&mut buf[num_bytes_in_buffer..])
-                    .expect("should have read chunk from");
-
-                num_bytes_in_buffer += num_bytes_read;
-
-                if num_bytes_in_buffer == 0 {
-                    break;
-                }
-
-                if num_bytes_in_buffer == BUFFER_SIZE_BYTES {
-                    // Don't need to handle case of excess bytes
-                    consume(&buffer);
-                    num_keys += <$key_ty>::try_from(buffer.len()).unwrap();
-                    num_bytes_in_buffer = 0;
-                } else {
-                    let num_keys_read = num_bytes_read / mem::size_of::<$key_ty>();
-                    {
-                        let buffer = &buffer[..num_keys_read];
-                        consume(buffer);
-                        num_keys += <$key_ty>::try_from(buffer.len()).unwrap();
-                    }
-
-                    // Need to copy the remainder bytes to the front of the buffer and
-                    // set the offset so that they're used on the next turn around
-                    buffer.copy_within(num_keys_read.., 0);
-                    num_bytes_in_buffer -= num_keys_read * mem::size_of::<$key_ty>();
-                }
-            }
-
-            assert_eq!(
-                size, num_keys,
-                "dataset size recorded in file should match the number of keys read"
-            );
-
-            Ok(())
-        }
-    };
+/// TODO
+pub trait Consume<E> {
+    /// TODO
+    fn consume(&mut self, batch: E);
 }
 
-generate_load_sods_dataset!(load_sods_u64_dataset, u64);
-generate_load_sods_dataset!(load_sods_u32_dataset, u32);
+impl<F> Consume<&[u64]> for F
+where
+    F: FnMut(&[u64]),
+{
+    #[inline]
+    fn consume(&mut self, batch: &[u64]) {
+        (self)(batch)
+    }
+}
+
+impl<F> Consume<&[u32]> for F
+where
+    F: FnMut(&[u32]),
+{
+    #[inline]
+    fn consume(&mut self, batch: &[u32]) {
+        (self)(batch)
+    }
+}
+
+#[derive(Debug)]
+pub struct ReservoirSample<'r, E> {
+    rng: &'r mut Rng,
+    sample: Vec<E>,
+    target_sample_size: usize,
+    seen_values: usize,
+}
+
+impl<'r, E> ReservoirSample<'r, E> {
+    /// Create a new [`Consume`] instance which will sample
+    pub fn new(rng: &'r mut Rng, target_sample_size: usize) -> Self {
+        Self {
+            rng,
+            sample: Vec::with_capacity(target_sample_size),
+            target_sample_size,
+            seen_values: 0,
+        }
+    }
+
+    /// TODO
+    pub fn into_sample(self) -> Vec<E> {
+        self.sample
+    }
+
+    fn consume_owned<IT>(&mut self, batch: impl IntoIterator<IntoIter = IT>)
+    where
+        IT: ExactSizeIterator<Item = E>,
+    {
+        let mut batch_iter = batch.into_iter();
+        let batch_size = batch_iter.len();
+
+        if self.sample.len() < self.target_sample_size {
+            let to_add = cmp::min(self.target_sample_size - self.sample.len(), batch_size);
+
+            self.sample.extend(batch_iter.by_ref().take(to_add));
+            self.seen_values += to_add;
+        }
+
+        if batch_iter.len() == 0 {
+            return;
+        }
+
+        // Else start sampling
+        debug_assert_eq!(self.sample.len(), self.target_sample_size);
+
+        for elem in batch_iter {
+            let new_idx = self.rng.usize(0..self.seen_values);
+            if new_idx < self.sample.len() {
+                self.sample[new_idx] = elem;
+            }
+            self.seen_values += 1;
+        }
+    }
+
+    fn consume_slice(&mut self, batch: &[E])
+    where
+        E: Copy,
+    {
+        let batch_size = batch.len();
+
+        let offset = if self.sample.len() < self.target_sample_size {
+            let to_add = cmp::min(self.target_sample_size - self.sample.len(), batch_size);
+
+            self.sample.extend_from_slice(&batch[..to_add]);
+            self.seen_values += to_add;
+
+            to_add
+        } else {
+            0
+        };
+
+        if batch_size == offset {
+            return;
+        }
+
+        // Else start sampling
+
+        debug_assert_eq!(self.sample.len(), self.target_sample_size);
+
+        for elem in &batch[offset..] {
+            let new_idx = self.rng.usize(0..self.seen_values);
+            if new_idx < self.sample.len() {
+                self.sample[new_idx] = *elem;
+            }
+            self.seen_values += 1;
+        }
+    }
+}
+
+impl<'r, E> Consume<&[E]> for &mut ReservoirSample<'r, E>
+where
+    E: Copy,
+{
+    fn consume(&mut self, batch: &[E]) {
+        self.consume_slice(batch);
+    }
+}
+
+impl<'r, E> Consume<Vec<E>> for &mut ReservoirSample<'r, E> {
+    fn consume(&mut self, batch: Vec<E>) {
+        self.consume_owned(batch);
+    }
+}
+
+impl<'r, E, const SIZE: usize> Consume<[E; SIZE]> for &mut ReservoirSample<'r, E> {
+    fn consume(&mut self, batch: [E; SIZE]) {
+        self.consume_owned(batch);
+    }
+}
+
+impl<'r, 'c> Consume<CollectedCStrings<'c>> for &mut ReservoirSample<'r, CString> {
+    fn consume(&mut self, batch: CollectedCStrings<'c>) {
+        self.consume_owned(batch);
+    }
+}

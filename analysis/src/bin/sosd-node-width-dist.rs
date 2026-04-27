@@ -1,7 +1,7 @@
 use std::{path::PathBuf, time::Instant};
 
 use blart::AsBytes;
-use blart_analysis::{datasets::load_sods_u64_dataset, key_analysis::analyze_sorted_key_iter};
+use blart_analysis::{datasets::load_sosd_u64_dataset, key_analysis::analyze_sorted_key_iter};
 use rayon::slice::ParallelSliceMut;
 
 /// Calculate the inner node width distribution from the set of keys in a given
@@ -22,8 +22,8 @@ fn main() {
 
     let mut keys = vec![];
     let start = Instant::now();
-    load_sods_u64_dataset(&args.path, |k| {
-        keys.extend(k.into_iter().copied());
+    load_sosd_u64_dataset(&args.path, |k: &[u64]| {
+        keys.extend(k.iter().copied());
     })
     .unwrap();
     let load_time = start.elapsed();

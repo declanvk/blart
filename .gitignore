@@ -23,3 +23,8 @@ perf.data*
 # cargo-mutants data
 /mutants.out
 /mutants.out.old
+
+# analysis data and plots
+analysis/bench-data/
+analysis/small-bench-data/
+analysis/bench-plots/

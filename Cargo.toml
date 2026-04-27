@@ -42,7 +42,7 @@ testing = ["std"]
 _internal = []
 
 [dev-dependencies]
-argh = "0.1.12"
+argh = "0.1.19"
 criterion = "0.5.1"
 dhat = "0.3.3"
 mutants = "0.0.3"
