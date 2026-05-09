@@ -246,24 +246,38 @@ fn draw_line_iqr_chart(
         return Ok(());
     }
 
-    let x_min = series
+    let x_min_raw = series
         .iter()
         .flat_map(|(_, _, s)| s.iter().map(|(x, ..)| *x))
         .min()
         .unwrap_or(0);
-    let x_max = series
+    let x_max_raw = series
         .iter()
         .flat_map(|(_, _, s)| s.iter().map(|(x, ..)| *x))
         .max()
         .unwrap_or(1);
-    let y_min = series
+    let y_min_raw = series
         .iter()
         .flat_map(|(_, _, s)| s.iter().map(|(_, _, q25, _)| *q25))
         .fold(f64::INFINITY, f64::min);
-    let y_max = series
+    let y_max_raw = series
         .iter()
         .flat_map(|(_, _, s)| s.iter().map(|(_, _, _, q75)| *q75))
         .fold(f64::NEG_INFINITY, f64::max);
+
+    let use_log_x = x_min_raw > 0 && x_max_raw > 10 * x_min_raw;
+    let use_log_y = y_min_raw > 0.0 && y_max_raw > 10.0 * y_min_raw;
+    let tx = |v: u64| -> f64 {
+        if use_log_x { (v as f64).log10() } else { v as f64 }
+    };
+    let ty = |v: f64| -> f64 {
+        if use_log_y { v.log10() } else { v }
+    };
+
+    let x_min = tx(x_min_raw);
+    let x_max = tx(x_max_raw);
+    let y_min = ty(y_min_raw);
+    let y_max = ty(y_max_raw);
     let y_pad = (y_max - y_min) * 0.05;
 
     let root = BitMapBackend::new(path, (WIDTH, HEIGHT)).into_drawing_area();
@@ -282,8 +296,12 @@ fn draw_line_iqr_chart(
         .configure_mesh()
         .x_desc("Map Size")
         .y_desc("Instruction Count (median)")
-        .x_label_formatter(&|v: &u64| si_format(*v as f64))
-        .y_label_formatter(&|v: &f64| si_format(*v))
+        .x_label_formatter(&|v: &f64| {
+            if use_log_x { si_format(10f64.powf(*v)) } else { si_format(*v) }
+        })
+        .y_label_formatter(&|v: &f64| {
+            if use_log_y { si_format(10f64.powf(*v)) } else { si_format(*v) }
+        })
         .draw()
         .context("draw mesh")?;
 
@@ -294,9 +312,9 @@ fn draw_line_iqr_chart(
         }
 
         // Filled IQR band as a closed polygon.
-        let top: Vec<(u64, f64)> = pts.iter().map(|(x, _, _, q75)| (*x, *q75)).collect();
-        let bot: Vec<(u64, f64)> = pts.iter().map(|(x, _, q25, _)| (*x, *q25)).collect();
-        let polygon: Vec<(u64, f64)> = top.iter().chain(bot.iter().rev()).copied().collect();
+        let top: Vec<(f64, f64)> = pts.iter().map(|(x, _, _, q75)| (tx(*x), ty(*q75))).collect();
+        let bot: Vec<(f64, f64)> = pts.iter().map(|(x, _, q25, _)| (tx(*x), ty(*q25))).collect();
+        let polygon: Vec<(f64, f64)> = top.iter().chain(bot.iter().rev()).copied().collect();
         chart
             .draw_series(std::iter::once(Polygon::new(
                 polygon,
@@ -307,7 +325,7 @@ fn draw_line_iqr_chart(
         // Median line.
         let line_series = chart
             .draw_series(LineSeries::new(
-                pts.iter().map(|(x, med, ..)| (*x, *med)),
+                pts.iter().map(|(x, med, ..)| (tx(*x), ty(*med))),
                 color.stroke_width(2),
             ))
             .context("draw median line")?;
@@ -400,24 +418,36 @@ fn draw_heatmap_chart(
         return Ok(());
     }
 
-    let x_min = points.iter().map(|(x, _)| *x).min().unwrap();
-    let x_max = points.iter().map(|(x, _)| *x).max().unwrap();
-    let y_min = points.iter().map(|(_, y)| *y).min().unwrap();
-    let y_max = points.iter().map(|(_, y)| *y).max().unwrap();
+    let x_min_raw = points.iter().map(|(x, _)| *x).min().unwrap();
+    let x_max_raw = points.iter().map(|(x, _)| *x).max().unwrap();
+    let y_min_raw = points.iter().map(|(_, y)| *y).min().unwrap();
+    let y_max_raw = points.iter().map(|(_, y)| *y).max().unwrap();
 
-    if x_min == x_max || y_min == y_max {
+    if x_min_raw == x_max_raw || y_min_raw == y_max_raw {
         return Ok(());
     }
 
-    let x_range = (x_max - x_min) as f64;
-    let y_range = (y_max - y_min) as f64;
-    let x_bin_w = x_range / n_x_bins as f64;
-    let y_bin_h = y_range / n_y_bins as f64;
+    let use_log_x = x_min_raw > 0 && x_max_raw > 10 * x_min_raw;
+    let use_log_y = y_min_raw > 0 && y_max_raw > 10 * y_min_raw;
+    let tx = |v: u64| -> f64 {
+        if use_log_x { (v as f64).log10() } else { v as f64 }
+    };
+    let ty = |v: u64| -> f64 {
+        if use_log_y { (v as f64).log10() } else { v as f64 }
+    };
+
+    let x_min_t = tx(x_min_raw);
+    let x_max_t = tx(x_max_raw);
+    let y_min_t = ty(y_min_raw);
+    let y_max_t = ty(y_max_raw);
+
+    let x_bin_w = (x_max_t - x_min_t) / n_x_bins as f64;
+    let y_bin_h = (y_max_t - y_min_t) / n_y_bins as f64;
 
     let mut grid = vec![vec![0u64; n_y_bins]; n_x_bins];
     for (x, y) in points {
-        let xi = (((x - x_min) as f64 / x_bin_w).floor() as usize).min(n_x_bins - 1);
-        let yi = (((y - y_min) as f64 / y_bin_h).floor() as usize).min(n_y_bins - 1);
+        let xi = (((tx(*x) - x_min_t) / x_bin_w).floor() as usize).min(n_x_bins - 1);
+        let yi = (((ty(*y) - y_min_t) / y_bin_h).floor() as usize).min(n_y_bins - 1);
         grid[xi][yi] += 1;
     }
     let max_count = grid
@@ -443,21 +473,22 @@ fn draw_heatmap_chart(
         .x_label_area_size(50)
         .y_label_area_size(90)
         .margin(30)
-        .build_cartesian_2d(x_min..x_max, y_min..y_max)
+        .build_cartesian_2d(x_min_t..x_max_t, y_min_t..y_max_t)
         .context("build chart")?;
 
     chart
         .configure_mesh()
         .x_desc("Map Size")
         .y_desc("Instruction Count (binned)")
-        .x_label_formatter(&|v: &u64| si_format(*v as f64))
-        .y_label_formatter(&|v: &u64| si_format(*v as f64))
+        .x_label_formatter(&|v: &f64| {
+            if use_log_x { si_format(10f64.powf(*v)) } else { si_format(*v) }
+        })
+        .y_label_formatter(&|v: &f64| {
+            if use_log_y { si_format(10f64.powf(*v)) } else { si_format(*v) }
+        })
         .disable_mesh()
         .draw()
         .context("draw mesh")?;
-
-    let x_bin_u = x_bin_w as u64;
-    let y_bin_u = y_bin_h as u64;
 
     chart
         .draw_series(grid.iter().enumerate().flat_map(|(xi, row)| {
@@ -465,10 +496,10 @@ fn draw_heatmap_chart(
                 if count == 0 {
                     return None;
                 }
-                let x0 = x_min + (xi as f64 * x_bin_w) as u64;
-                let y0 = y_min + (yi as f64 * y_bin_h) as u64;
-                let x1 = (x0 + x_bin_u).min(x_max);
-                let y1 = (y0 + y_bin_u).min(y_max);
+                let x0 = x_min_t + xi as f64 * x_bin_w;
+                let y0 = y_min_t + yi as f64 * y_bin_h;
+                let x1 = (x0 + x_bin_w).min(x_max_t);
+                let y1 = (y0 + y_bin_h).min(y_max_t);
                 Some(Rectangle::new(
                     [(x0, y0), (x1, y1)],
                     gradient(count, max_count).filled(),
@@ -652,4 +683,23 @@ fn capitalize(s: &str) -> String {
 
 fn color_colorous_to_plotters(c: colorous::Color) -> plotters::style::RGBColor {
     plotters::style::RGBColor(c.r, c.g, c.b)
+}
+
+fn si_format(v: f64) -> String {
+    const PREFIXES: &[(f64, &str)] = &[(1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "K")];
+    for &(threshold, prefix) in PREFIXES {
+        if v.abs() >= threshold {
+            let s = v / threshold;
+            return if s.fract() < 1e-6 {
+                format!("{s:.0}{prefix}")
+            } else {
+                format!("{s:.1}{prefix}")
+            };
+        }
+    }
+    if v.fract() < 1e-6 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    }
 }
