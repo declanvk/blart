@@ -282,6 +282,8 @@ fn draw_line_iqr_chart(
         .configure_mesh()
         .x_desc("Map Size")
         .y_desc("Instruction Count (median)")
+        .x_label_formatter(&|v: &u64| si_format(*v as f64))
+        .y_label_formatter(&|v: &f64| si_format(*v))
         .draw()
         .context("draw mesh")?;
 
@@ -448,6 +450,8 @@ fn draw_heatmap_chart(
         .configure_mesh()
         .x_desc("Map Size")
         .y_desc("Instruction Count (binned)")
+        .x_label_formatter(&|v: &u64| si_format(*v as f64))
+        .y_label_formatter(&|v: &u64| si_format(*v as f64))
         .disable_mesh()
         .draw()
         .context("draw mesh")?;
@@ -537,17 +541,17 @@ where
     // Max / mid / min count labels to the right of the bar.
     let mid_count = (max_count + min_count) / 2;
     draw!(Text::new(
-        format!("{max_count}"),
+        si_format(max_count as f64),
         (label_x, bar_top + 3),
         LEGEND_STYLE
     ));
     draw!(Text::new(
-        format!("{mid_count}"),
+        si_format(mid_count as f64),
         (label_x, bar_top + bar_h / 2 - 7),
         LEGEND_STYLE
     ));
     draw!(Text::new(
-        format!("{min_count}"),
+        si_format(min_count as f64),
         (label_x, bar_bottom - 17),
         LEGEND_STYLE
     ));
