@@ -1,7 +1,10 @@
 use core::fmt;
 use std::{
+    collections::HashMap,
     fmt::Display,
     fs::File,
+    hash::{BuildHasher, Hash, RandomState},
+    marker::PhantomData,
     path::{Path, PathBuf},
     str::FromStr,
     sync::Arc,
@@ -32,6 +35,7 @@ impl BenchmarkRun {
         let batch_size = self.id.batch_size.0;
         let sample_size = self.id.sample_size.0;
         let map_impl = self.id.map_impl.to_str();
+        let map_impl_version = self.id.map_impl.version();
 
         let mut samples = Vec::with_capacity(
             self.result.insert_perf_records.len()
@@ -48,6 +52,7 @@ impl BenchmarkRun {
                 batch_size,
                 sample_size,
                 map_impl,
+                map_impl_version,
                 operation,
                 map_size: s.0 .0,
                 instruction_count: s.1.inst_count,
@@ -83,6 +88,7 @@ struct BenchmarkParquetRecord {
     sample_size: u64,
     operation: &'static str,
     map_impl: &'static str,
+    map_impl_version: &'static str,
     map_size: u64,
     instruction_count: u64,
     cycle_count: u64,
@@ -121,6 +127,18 @@ impl MapImpl {
             Self::PstdBTreeMap => "pstd-btreemap",
         }
     }
+
+    /// Return the version string for this map implementation, as resolved at
+    /// build time.
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::BlartTreeMap => crate::versions::BLART_VERSION,
+            Self::StdBtreeMap | Self::StdHashMap => crate::versions::RUSTC_VERSION,
+            Self::ArtArt => crate::versions::ART_VERSION,
+            Self::BrieTreeBTree => crate::versions::BRIE_TREE_VERSION,
+            Self::PstdBTreeMap => crate::versions::PSTD_VERSION,
+        }
+    }
 }
 
 impl FromStr for MapImpl {
@@ -133,7 +151,7 @@ impl FromStr for MapImpl {
             "std-hashmap" => Self::StdHashMap,
             "art-art" => Self::ArtArt,
             "brietree-btree" => Self::BrieTreeBTree,
-            "pstd-btreemap" => Self::BrieTreeBTree,
+            "pstd-btreemap" => Self::PstdBTreeMap,
             x => anyhow::bail!("Did not recognize [{x}] as MapImpl variant"),
         })
     }
@@ -219,14 +237,63 @@ impl Timing {
 }
 
 /// This struct is used to estimate the time to completion for units of work
+/// that are varied.
 #[derive(Debug)]
-pub struct EstimateCompletion {
+pub struct EstimateCompletionVaried<K, const S: usize> {
+    hash_builder: RandomState,
+    estimates: HashMap<u64, EstimateCompletionUniform<S>>,
+    _marker: PhantomData<HashMap<K, ()>>,
+}
+
+impl<K, const S: usize> EstimateCompletionVaried<K, S> {
+    pub fn new(it: impl IntoIterator<Item = (K, usize)>) -> Self
+    where
+        K: Hash,
+    {
+        let hash_builder = RandomState::new();
+        let estimates = it
+            .into_iter()
+            .map(|(key, initial_work)| {
+                let key_hash = hash_builder.hash_one(key);
+
+                (key_hash, EstimateCompletionUniform::new(initial_work))
+            })
+            .collect();
+
+        Self {
+            hash_builder,
+            estimates,
+            _marker: PhantomData,
+        }
+    }
+
+    pub fn record(&mut self, key: K, timing: &Timing)
+    where
+        K: Hash,
+    {
+        let key_hash = self.hash_builder.hash_one(key);
+        let uniform_estimate = self.estimates.get_mut(&key_hash).unwrap();
+        uniform_estimate.record(timing);
+    }
+
+    pub fn estimate_completion(&self) -> Duration {
+        self.estimates
+            .values()
+            .map(EstimateCompletionUniform::estimate_completion)
+            .sum()
+    }
+}
+
+/// This struct is used to estimate the time to completion for units of work
+/// that are all roughly the same size.
+#[derive(Debug)]
+pub struct EstimateCompletionUniform<const S: usize> {
     remaining_work: u32,
-    work_duration_estimate: [Option<Duration>; 2 * MapImpl::ALL.len()],
+    work_duration_estimate: [Option<Duration>; S],
     next_estimate_idx: usize,
 }
 
-impl EstimateCompletion {
+impl<const S: usize> EstimateCompletionUniform<S> {
     /// TODO
     pub fn new(initial_work: usize) -> Self {
         assert_ne!(initial_work, 0);

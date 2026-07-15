@@ -13,7 +13,7 @@ pub use self::{
 };
 
 /// An enum representing the kind of benchmark dataset
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum DatasetKind {
     /// An SOSD dataset composed of fixed-size u64 keys
     SosdU64,

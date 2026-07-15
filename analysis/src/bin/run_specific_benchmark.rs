@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::Context;
 use blart_analysis::{
-    benchmark::{BenchmarkRun, BenchmarkRunId, EstimateCompletion, MapImpl, Timing},
+    benchmark::{BenchmarkRun, BenchmarkRunId, EstimateCompletionUniform, MapImpl, Timing},
     datasets::DatasetKind,
     runner::{get_os_random_u64, load_and_run_benchmark, Perf, RunConfig},
 };
@@ -70,7 +70,8 @@ fn main() -> anyhow::Result<()> {
 
     let mut perf = Perf::new().context("setting up perf counters")?;
     let repetitions = cmp::max(args.repeat, 1);
-    let mut estimate = EstimateCompletion::new(repetitions * MapImpl::ALL.len());
+    const SAMPLES: usize = MapImpl::ALL.len() * 2;
+    let mut estimate = EstimateCompletionUniform::<SAMPLES>::new(repetitions * MapImpl::ALL.len());
 
     for rep in 0..repetitions {
         if verbose {

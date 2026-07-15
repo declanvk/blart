@@ -28,6 +28,9 @@ pstd = { version = "1.0.129", optional = true }
 colorous = "1.0.16"
 plotters-backend = "0.3.7"
 
+[build-dependencies]
+cargo_metadata = "0.19"
+
 [features]
 benchmark_libs = ["dep:art", "dep:brie-tree", "dep:pstd"]
 default = ["benchmark_libs"]
@@ -46,5 +49,3 @@ name = "ingest"
 [[bin]]
 name = "preprocess"
 
-[[bin]]
-name = "plot"

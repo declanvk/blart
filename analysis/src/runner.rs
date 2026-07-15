@@ -10,15 +10,15 @@ use std::{
 use anyhow::Context;
 use art::Art;
 use blart::{NoPrefixesBytes, TreeMap};
+use brie_tree::{nonmax::NonMaxU64, BTree};
+use fastrand::Rng;
+use perf_event::{events::Hardware, Counter, Group};
+use rustix::thread::{sched_getcpu, sched_setaffinity, CpuSet};
 
 use crate::{
     benchmark::{BenchmarkRunResult, MapImpl, PerfRecord, Timing},
     datasets::{load_cstring_dataset, load_sosd_u64_dataset, DatasetKind, ReservoirSample},
 };
-use brie_tree::{nonmax::NonMaxU64, BTree};
-use fastrand::Rng;
-use perf_event::{events::Hardware, Counter, Group};
-use rustix::thread::{sched_getcpu, sched_setaffinity, CpuSet};
 
 /// Configuration for a single benchmark execution.
 pub struct RunConfig {
@@ -37,11 +37,7 @@ pub fn get_os_random_u64() -> anyhow::Result<u64> {
     Ok(u64::from_be_bytes(buf))
 }
 
-pub fn calc_batch_size(
-    batches: usize,
-    sample_len: usize,
-    verbose: bool,
-) -> anyhow::Result<usize> {
+pub fn calc_batch_size(batches: usize, sample_len: usize, verbose: bool) -> anyhow::Result<usize> {
     let num_batches = match sample_len % batches {
         0 => batches,
         _r => {
@@ -117,6 +113,16 @@ impl Perf {
             .get(&self.cycle_counter)
             .expect("cycle count should be present in perf group read");
 
+        if counts.time_enabled() != counts.time_running() {
+            // See https://docs.rs/perf-event/0.4.9/perf_event/struct.Group.html#limits-on-group-size
+            eprintln!(
+                "Time enabled [{}] does not match time running [{}], this may indicate that there \
+                 are insufficient hardware counters for the number of requested counts.",
+                counts.time_enabled(),
+                counts.time_running()
+            );
+        }
+
         Ok(PerfRecord {
             inst_count,
             cycle_count,
@@ -182,9 +188,8 @@ pub fn load_and_run_benchmark(
         (sosd_u64; $map_ty:ty) => {{
             let sample =
                 load_sample_u64(config, &mut rng, timing).context("loading dataset sample")?;
-            let batch_size =
-                calc_batch_size(config.batches, sample.len(), config.verbose)
-                    .context("calculating batch size")?;
+            let batch_size = calc_batch_size(config.batches, sample.len(), config.verbose)
+                .context("calculating batch size")?;
             let result =
                 run_benchmark_specific::<u64, $map_ty>(rng, perf, timing, sample, batch_size)
                     .context("running benchmark")?;
@@ -194,9 +199,8 @@ pub fn load_and_run_benchmark(
             let sample =
                 load_sample_cstring(config, &mut rng, timing).context("loading dataset sample")?;
             let sample_borrow = sample.iter().map(CString::as_c_str).collect();
-            let batch_size =
-                calc_batch_size(config.batches, sample.len(), config.verbose)
-                    .context("calculating batch size")?;
+            let batch_size = calc_batch_size(config.batches, sample.len(), config.verbose)
+                .context("calculating batch size")?;
             let result =
                 run_benchmark_specific::<_, $map_ty>(rng, perf, timing, sample_borrow, batch_size)
                     .context("running benchmark")?;

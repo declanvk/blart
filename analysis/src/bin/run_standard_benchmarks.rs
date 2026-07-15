@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::Context;
 use blart_analysis::{
-    benchmark::{BenchmarkRun, BenchmarkRunId, EstimateCompletion, MapImpl, Timing},
+    benchmark::{BenchmarkRun, BenchmarkRunId, EstimateCompletionVaried, MapImpl, Timing},
     datasets::{cstring_dataset_count, sosd_u64_dataset_size, DatasetKind},
     runner::{get_os_random_u64, load_and_run_benchmark, Perf, RunConfig},
 };
@@ -53,7 +53,8 @@ struct Args {
     #[argh(option, default = "100")]
     repeat: usize,
 
-    /// output parquet path (hash suffix is appended per run to avoid collisions)
+    /// output parquet path (hash suffix is appended per run to avoid
+    /// collisions)
     #[argh(option, default = "PathBuf::from(\"bench-data/run.parquet\")")]
     output: PathBuf,
 
@@ -75,7 +76,8 @@ fn main() -> anyhow::Result<()> {
         args.pct
     );
 
-    // Build the list of valid (kind, path, map_impl) triples, skipping missing files.
+    // Build the list of valid (kind, path, map_impl) triples, skipping missing
+    // files.
     let mut pairs: Vec<(DatasetKind, PathBuf, MapImpl)> = Vec::new();
 
     for &path_str in SOSD_DATASETS {
@@ -104,18 +106,17 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("No dataset files found — nothing to run");
     }
 
-    let total_work = pairs.len() * args.repeat;
+    let mut perf = Perf::new().context("setting up perf counters")?;
+    let mut estimate =
+        EstimateCompletionVaried::<_, 10>::new(pairs.iter().map(|k| (k.clone(), args.repeat)));
+
     if args.verbose {
         eprintln!(
-            "Running {} pair(s) × {} repeat(s) = {} total runs",
+            "Running {} pair(s) × {} repeat(s)",
             pairs.len(),
             args.repeat,
-            total_work,
         );
     }
-
-    let mut perf = Perf::new().context("setting up perf counters")?;
-    let mut estimate = EstimateCompletion::new(total_work);
 
     for (kind, path, map_impl) in &pairs {
         let total_size = dataset_size(kind, path)?;
@@ -156,18 +157,13 @@ fn main() -> anyhow::Result<()> {
             };
 
             let mut timing = Timing::default();
-            let (result, batch_size) =
-                load_and_run_benchmark(&config, rng, &mut perf, &mut timing)
-                    .with_context(|| {
-                        format!(
-                            "running benchmark for {} with {}",
-                            path.display(),
-                            map_impl
-                        )
-                    })?;
+            let (result, batch_size) = load_and_run_benchmark(&config, rng, &mut perf, &mut timing)
+                .with_context(|| {
+                    format!("running benchmark for {} with {}", path.display(), map_impl)
+                })?;
 
             if args.verbose {
-                estimate.record(&timing);
+                estimate.record((*kind, path.clone(), *map_impl), &timing);
                 let Timing {
                     load_and_sample,
                     insert,
