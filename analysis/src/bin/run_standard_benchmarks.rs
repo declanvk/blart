@@ -1,4 +1,5 @@
 use std::{
+    collections::{hash_map::Entry, HashMap},
     fs::{self, OpenOptions},
     hash::{BuildHasher, RandomState},
     path::{Path, PathBuf},
@@ -112,31 +113,39 @@ fn main() -> anyhow::Result<()> {
 
     if args.verbose {
         eprintln!(
-            "Running {} pair(s) × {} repeat(s)",
-            pairs.len(),
+            "Running {} repeat(s) × {} pair(s)",
             args.repeat,
+            pairs.len(),
         );
     }
 
-    for (kind, path, map_impl) in &pairs {
-        let total_size = dataset_size(kind, path)?;
-        let sample_size =
-            ((total_size as f64 * args.pct / 100.0).round() as usize).clamp(1, total_size);
+    let mut cached_dataset_size = HashMap::new();
 
+    for rep in 0..args.repeat {
         if args.verbose {
-            eprintln!(
-                "Dataset: {} ({} entries) | map: {} | sample: {} ({:.4}%)",
-                path.display(),
-                total_size,
-                map_impl,
-                sample_size,
-                args.pct,
-            );
+            eprintln!("Repetition [{rep}]");
         }
 
-        for rep in 0..args.repeat {
+        for (kind, path, map_impl) in &pairs {
+            let (total_size, sample_size) = match cached_dataset_size.entry((kind, path)) {
+                Entry::Occupied(occupied) => *occupied.get(),
+                Entry::Vacant(vacant) => {
+                    let total_size = dataset_size(kind, path)?;
+                    let sample_size = ((total_size as f64 * args.pct / 100.0).round() as usize)
+                        .clamp(1, total_size);
+                    *vacant.insert((total_size, sample_size))
+                },
+            };
+
             if args.verbose {
-                eprintln!("  Repetition [{rep}]");
+                eprintln!(
+                    "  Dataset: {} ({} entries) | map: {} | sample: {} ({:.4}%)",
+                    path.display(),
+                    total_size,
+                    map_impl,
+                    sample_size,
+                    args.pct,
+                );
             }
 
             let rng = if let Some(seed) = args.seed {

@@ -26,9 +26,9 @@ readonly BENCH_DATA_SPECIFIC_DIR="${BENCH_DATA_ROOT_DIR}/$(date +%F)-${BENCH_DES
 # └── plots/
 mkdir -p "${BENCH_DATA_SPECIFIC_DIR}/input-data/" "${BENCH_DATA_SPECIFIC_DIR}/data-processed/" "${BENCH_DATA_SPECIFIC_DIR}/plots/"
 
-readonly SAMPLE_PCT="0.1"
+readonly SAMPLE_PCT="0.5"
 readonly NUM_BATCHES="200"
-readonly REPEAT="1"
+readonly REPEAT="100"
 
 hash_to_number() {
     local input="${1}"
