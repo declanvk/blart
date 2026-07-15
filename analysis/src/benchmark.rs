@@ -241,8 +241,30 @@ impl Timing {
 #[derive(Debug)]
 pub struct EstimateCompletionVaried<K, const S: usize> {
     hash_builder: RandomState,
-    estimates: HashMap<u64, EstimateCompletionUniform<S>>,
+    estimates: HashMap<u64, Estimate<S>>,
     _marker: PhantomData<HashMap<K, ()>>,
+}
+
+#[derive(Debug)]
+enum Estimate<const S: usize> {
+    Uninit { initial_work: u32 },
+    Init(EstimateCompletionUniform<S>),
+}
+
+impl<const S: usize> Estimate<S> {
+    fn initial_work(&self) -> u32 {
+        match self {
+            Estimate::Uninit { initial_work } => *initial_work,
+            Estimate::Init(uniform) => uniform.initial_work,
+        }
+    }
+
+    fn remaining_work(&self) -> u32 {
+        match self {
+            Estimate::Uninit { initial_work } => *initial_work,
+            Estimate::Init(uniform) => uniform.remaining_work,
+        }
+    }
 }
 
 impl<K, const S: usize> EstimateCompletionVaried<K, S> {
@@ -255,8 +277,8 @@ impl<K, const S: usize> EstimateCompletionVaried<K, S> {
             .into_iter()
             .map(|(key, initial_work)| {
                 let key_hash = hash_builder.hash_one(key);
-
-                (key_hash, EstimateCompletionUniform::new(initial_work))
+                let initial_work = u32::try_from(initial_work).unwrap();
+                (key_hash, Estimate::Uninit { initial_work })
             })
             .collect();
 
@@ -272,15 +294,84 @@ impl<K, const S: usize> EstimateCompletionVaried<K, S> {
         K: Hash,
     {
         let key_hash = self.hash_builder.hash_one(key);
-        let uniform_estimate = self.estimates.get_mut(&key_hash).unwrap();
+        let estimate = self.estimates.get_mut(&key_hash).unwrap();
+        let uniform_estimate = match estimate {
+            Estimate::Uninit { initial_work } => {
+                *estimate = Estimate::Init(EstimateCompletionUniform::new(*initial_work));
+                // tragic
+                match estimate {
+                    Estimate::Uninit { .. } => panic!("just initialized"),
+                    Estimate::Init(uniform) => uniform,
+                }
+            },
+            Estimate::Init(uniform) => uniform,
+        };
+
         uniform_estimate.record(timing);
     }
 
-    pub fn estimate_completion(&self) -> Duration {
-        self.estimates
-            .values()
-            .map(EstimateCompletionUniform::estimate_completion)
-            .sum()
+    pub fn display_estimate(&self) -> impl fmt::Display {
+        struct Output {
+            initial: u32,
+            remaining: u32,
+            total: Duration,
+        }
+
+        impl fmt::Display for Output {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let Self {
+                    initial,
+                    remaining,
+                    total,
+                } = self;
+                write!(f, "{remaining}/{initial} items left, ETA {total:?}")
+            }
+        }
+
+        Output {
+            initial: self.estimates.values().map(Estimate::initial_work).sum(),
+            remaining: self.estimates.values().map(Estimate::remaining_work).sum(),
+            total: self.estimate_completion(),
+        }
+    }
+
+    fn estimate_completion(&self) -> Duration {
+        let mut average_init_estimate_per_item: Option<(Duration, u32)> = None;
+
+        let mut total_estimate = Duration::ZERO;
+        let mut uninit_estimates = vec![];
+        for estimate in self.estimates.values() {
+            match estimate {
+                Estimate::Uninit { initial_work } => {
+                    uninit_estimates.push(*initial_work);
+                },
+                Estimate::Init(estimate) => {
+                    total_estimate += estimate.estimate_completion();
+
+                    match average_init_estimate_per_item.as_mut() {
+                        Some(sum_count) => {
+                            sum_count.0 += estimate.estimate_per_work_item();
+                            sum_count.1 += 1;
+                        },
+                        None => {
+                            average_init_estimate_per_item =
+                                Some((estimate.estimate_per_work_item(), 1));
+                        },
+                    }
+                },
+            }
+        }
+
+        // This adjusts the uninit estimates so they reflect an average value, until the
+        // point at which we have more information about them.
+        let average_init_estimate_per_item = average_init_estimate_per_item
+            .map(|(sum, count)| sum / count)
+            .unwrap_or_default();
+        for initial_work in uninit_estimates {
+            total_estimate += average_init_estimate_per_item * initial_work;
+        }
+
+        total_estimate
     }
 }
 
@@ -288,6 +379,7 @@ impl<K, const S: usize> EstimateCompletionVaried<K, S> {
 /// that are all roughly the same size.
 #[derive(Debug)]
 pub struct EstimateCompletionUniform<const S: usize> {
+    initial_work: u32,
     remaining_work: u32,
     work_duration_estimate: [Option<Duration>; S],
     next_estimate_idx: usize,
@@ -295,11 +387,12 @@ pub struct EstimateCompletionUniform<const S: usize> {
 
 impl<const S: usize> EstimateCompletionUniform<S> {
     /// TODO
-    pub fn new(initial_work: usize) -> Self {
+    pub fn new(initial_work: u32) -> Self {
         assert_ne!(initial_work, 0);
 
         Self {
-            remaining_work: initial_work.try_into().unwrap(),
+            initial_work,
+            remaining_work: initial_work,
             work_duration_estimate: [None; _],
             next_estimate_idx: 0,
         }
@@ -313,7 +406,43 @@ impl<const S: usize> EstimateCompletionUniform<S> {
     }
 
     /// TODO
-    pub fn estimate_completion(&self) -> Duration {
+    pub fn display_estimate(&self) -> impl fmt::Display {
+        struct Output {
+            initial: u32,
+            remaining: u32,
+            average_per_item: Duration,
+            total: Duration,
+        }
+
+        impl fmt::Display for Output {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                let Self {
+                    initial,
+                    remaining,
+                    average_per_item,
+                    total,
+                } = self;
+                write!(
+                    f,
+                    "{remaining}/{initial} items left, {average_per_item:?} per item, {total:?} \
+                     ETA"
+                )
+            }
+        }
+
+        Output {
+            initial: self.initial_work,
+            remaining: self.remaining_work,
+            average_per_item: self.estimate_per_work_item(),
+            total: self.estimate_completion(),
+        }
+    }
+
+    fn estimate_completion(&self) -> Duration {
+        self.estimate_per_work_item() * self.remaining_work
+    }
+
+    fn estimate_per_work_item(&self) -> Duration {
         let num_estimates: u32 = self
             .work_duration_estimate
             .iter()
@@ -321,15 +450,13 @@ impl<const S: usize> EstimateCompletionUniform<S> {
             .count()
             .try_into()
             .unwrap();
-        let average_work_duration = self
-            .work_duration_estimate
+
+        self.work_duration_estimate
             .iter()
             .copied()
             .flatten()
             .sum::<Duration>()
-            / num_estimates;
-
-        average_work_duration * self.remaining_work
+            / num_estimates
     }
 }
 

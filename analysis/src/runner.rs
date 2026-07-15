@@ -52,7 +52,7 @@ pub fn calc_batch_size(batches: usize, sample_len: usize, verbose: bool) -> anyh
         },
     };
     if verbose {
-        eprintln!("Final number of batches: {num_batches}");
+        eprintln!("    Final number of batches: {num_batches}");
     }
     let batch_size = cmp::max(sample_len / num_batches, 1);
 

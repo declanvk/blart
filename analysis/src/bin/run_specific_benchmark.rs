@@ -28,7 +28,7 @@ struct Args {
 
     /// the number of times to repeat the benchmark
     #[argh(option, default = "1")]
-    repeat: usize,
+    repeat: u32,
 
     /// number of batches to split the insert/lookup/delete operations into
     ///
@@ -71,7 +71,9 @@ fn main() -> anyhow::Result<()> {
     let mut perf = Perf::new().context("setting up perf counters")?;
     let repetitions = cmp::max(args.repeat, 1);
     const SAMPLES: usize = MapImpl::ALL.len() * 2;
-    let mut estimate = EstimateCompletionUniform::<SAMPLES>::new(repetitions * MapImpl::ALL.len());
+    let mut estimate = EstimateCompletionUniform::<SAMPLES>::new(
+        repetitions * u32::try_from(MapImpl::ALL.len()).unwrap(),
+    );
 
     for rep in 0..repetitions {
         if verbose {
@@ -109,10 +111,7 @@ fn main() -> anyhow::Result<()> {
                 "Load+Sample={load_and_sample:?} Insert={insert:?} \
                  Lookup+Delete={lookup_and_delete:?}"
             );
-            eprintln!(
-                "Estimated time to completion {:?}",
-                estimate.estimate_completion()
-            );
+            eprintln!("{}", estimate.display_estimate());
         }
 
         let id = BenchmarkRunId::new(args.size, &args.input, batch_size, args.map_impl)

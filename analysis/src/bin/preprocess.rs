@@ -1,8 +1,9 @@
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, Result};
 use argh::FromArgs;
 use polars::prelude::*;
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
 
 fn to_pl_path(p: &Path) -> anyhow::Result<PlRefPath> {
     PlRefPath::try_from_path(p).map_err(|e| anyhow::anyhow!("{e}"))
@@ -16,8 +17,9 @@ fn to_pl_path(p: &Path) -> anyhow::Result<PlRefPath> {
 ///   line-iqr-<hash>.parquet  — median/q25/q75 grouped by (operation, map_size)
 ///   heatmap-<hash>.parquet   — raw (operation, map_size, instruction_count)
 ///
-/// Both file types include the metadata columns (dataset, batch_size, sample_size,
-/// map_impl) so the `plot` binary can reconstruct titles and group files.
+/// Both file types include the metadata columns (dataset, batch_size,
+/// sample_size, map_impl) so the `plot` binary can reconstruct titles and group
+/// files.
 #[derive(FromArgs)]
 struct Args {
     /// combined parquet file produced by `ingest`
@@ -35,11 +37,8 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&args.output_dir)
         .with_context(|| format!("failed to create output dir {}", args.output_dir.display()))?;
 
-    let ldf = LazyFrame::scan_parquet(
-        to_pl_path(&args.input)?,
-        ScanArgsParquet::default(),
-    )
-    .with_context(|| format!("failed to open {}", args.input.display()))?;
+    let ldf = LazyFrame::scan_parquet(to_pl_path(&args.input)?, ScanArgsParquet::default())
+        .with_context(|| format!("failed to open {}", args.input.display()))?;
 
     // Collect unique metadata combinations.
     let metadata_df = ldf
@@ -61,9 +60,9 @@ fn main() -> Result<()> {
 
     let combinations: Vec<(String, u64, u64, String)> = datasets
         .into_iter()
-        .zip(batch_sizes.into_iter())
-        .zip(sample_sizes.into_iter())
-        .zip(map_impls.into_iter())
+        .zip(batch_sizes)
+        .zip(sample_sizes)
+        .zip(map_impls)
         .filter_map(|(((d, b), s), m)| Some((d?.to_string(), b?, s?, m?.to_string())))
         .collect();
 
@@ -73,18 +72,19 @@ fn main() -> Result<()> {
         let hash = metadata_hash(map_impl, dataset, *batch_size, *sample_size);
         eprintln!(
             "Processing {map_impl} / {} / batch={batch_size} / sample={sample_size}",
-            Path::new(dataset).file_name().unwrap_or_default().to_string_lossy(),
+            Path::new(dataset)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
         );
 
-        let filtered = ldf
-            .clone()
-            .filter(
-                col("dataset")
-                    .eq(lit(dataset.clone()))
-                    .and(col("batch_size").eq(lit(*batch_size)))
-                    .and(col("sample_size").eq(lit(*sample_size)))
-                    .and(col("map_impl").eq(lit(map_impl.clone()))),
-            );
+        let filtered = ldf.clone().filter(
+            col("dataset")
+                .eq(lit(dataset.clone()))
+                .and(col("batch_size").eq(lit(*batch_size)))
+                .and(col("sample_size").eq(lit(*sample_size)))
+                .and(col("map_impl").eq(lit(map_impl.clone()))),
+        );
 
         write_line_iqr(
             &args.output_dir,
@@ -187,5 +187,9 @@ fn metadata_hash(map_impl: &str, dataset: &str, batch_size: u64, sample_size: u6
     hasher.update(batch_size.to_be_bytes());
     hasher.update(sample_size.to_be_bytes());
     let result = hasher.finalize();
-    result.iter().map(|b| format!("{b:02x}")).collect::<String>()[..16].to_string()
+    result
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()[..16]
+        .to_string()
 }

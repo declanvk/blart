@@ -88,10 +88,8 @@ impl CStringCollector {
     }
 
     fn consume_bytes(&mut self, batch: &[u8]) {
-        let mut null_byte_offsets = memchr::memchr_iter(b'\0', batch);
-
         let mut last_null_offset = None;
-        while let Some(current_null_offset) = null_byte_offsets.next() {
+        for current_null_offset in memchr::memchr_iter(b'\0', batch) {
             let new_string = match last_null_offset {
                 Some(last_null_offset) => {
                     let len = current_null_offset - last_null_offset;

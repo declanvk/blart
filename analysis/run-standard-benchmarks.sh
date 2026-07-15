@@ -3,56 +3,53 @@
 set -o errexit # make script exit when a command fails
 set -o nounset # make script exit when using undeclared variables
 set -o pipefail # make script exit when command fails in a pipe
+set -x
 
-REPEATS=100
-# REPEATS=97
-SAMPLE_SIZE=20000000
-# SAMPLE_SIZE=1000000
-BATCHES=400
+if [ "$#" -lt 1 ]; then
+    echo "Error: Missing arguments." >&2
+    echo "Usage: $0 <description of benchmark run>" >&2
+    exit 1
+fi
 
-# Declare an indexed array
-dataset_names=(
-    "/home/declan/repos/github/learnedsystems/SOSD/data/books_200M_uint64"
-    "/home/declan/repos/github/learnedsystems/SOSD/data/wiki_ts_200M_uint64"
-    "/home/declan/repos/github/learnedsystems/SOSD/data/fb_200M_uint64"
-    "/home/declan/repos/github/learnedsystems/SOSD/data/osm_cellids_200M_uint64"
-    "/home/declan/data/urls-cstring.bin"
-)
-map_impls=(
-    "blart-treemap"
-    "std-btreemap"
-    "std-hashmap"
-    "art-art"
-    "brietree-btree"
-    "pstd-btreemap"
-)
+readonly SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+pushd "${SCRIPT_DIR}"
+trap popd EXIT
 
-echo "Running benchmarks with ${REPEATS} repeats, ${SAMPLE_SIZE} sample size, ${BATCHES} batches"
+readonly BENCH_DATA_ROOT_DIR="/home/${USER}/data/blart-bench-results"
+readonly BENCH_DESCRIPTION="$(echo "$@" | iconv -t ascii//TRANSLIT | tr -dc '[:alnum:]\n\r ' | tr '[:upper:]' '[:lower:]' | tr -s ' ' '-')"
+readonly BENCH_DATA_SPECIFIC_DIR="${BENCH_DATA_ROOT_DIR}/$(date +%F)-${BENCH_DESCRIPTION}"
 
-BENCHER_EXEC_PATH="$(cargo build -p blart-analysis --bin benchmark_run \
-    --features benchmark_libs --release --message-format json \
-    | jq -r 'select(.reason == "compiler-artifact" and .executable != null) | .executable')"
+# .
+# ├── data-combined.parquet
+# ├── data-processed/
+# ├── input-data/
+# └── plots/
+mkdir -p "${BENCH_DATA_SPECIFIC_DIR}/input-data/" "${BENCH_DATA_SPECIFIC_DIR}/data-processed/" "${BENCH_DATA_SPECIFIC_DIR}/plots/"
 
-# "${BENCHER_EXEC_PATH}" \
-#     -v --batches "${BATCHES}" --repeat "${REPEATS}" \
-#     "cstring" "blart-treemap" "${SAMPLE_SIZE}" "/home/declan/data/urls-cstring.bin" bench-data/run.parquet
+readonly SAMPLE_PCT="0.1"
+readonly NUM_BATCHES="200"
+readonly REPEAT="1"
 
-# "${BENCHER_EXEC_PATH}" \
-#     -v --batches "${BATCHES}" --repeat "${REPEATS}" \
-#     "cstring" "std-btreemap" "${SAMPLE_SIZE}" "/home/declan/data/urls-cstring.bin" bench-data/run.parquet
+hash_to_number() {
+    local input="${1}"
+    local hash=$(echo -n "$FQDN" | md5sum | awk '{print $1}')
+    local seed=$((0x${hash:0:8}))
+    echo "${seed}"
+}
+readonly SEED="$(hash_to_number "${BENCH_DESCRIPTION}")"
 
-# "${BENCHER_EXEC_PATH}" \
-#     -v --batches "${BATCHES}" --repeat "${REPEATS}" \
-#     "cstring" "std-hashmap" "${SAMPLE_SIZE}" "/home/declan/data/urls-cstring.bin" bench-data/run.parquet
+# Generate data
+cargo run --release --bin run_standard_benchmarks -- \
+    --output "${BENCH_DATA_SPECIFIC_DIR}/input-data/run.parquet" \
+    --pct "${SAMPLE_PCT}" --batches "${NUM_BATCHES}" --repeat "${REPEAT}"  --seed "${SEED}" --verbose
 
-# "${BENCHER_EXEC_PATH}" \
-#     -v --batches "${BATCHES}" --repeat "${REPEATS}" \
-#     "sosd-u64" "brietree-btree" "${SAMPLE_SIZE}" "/home/declan/repos/github/learnedsystems/SOSD/data/books_200M_uint64" bench-data/run.parquet
+# Comine output parquet files
+cargo run --release --bin ingest -- \
+    --output "${BENCH_DATA_SPECIFIC_DIR}/data-combined.parquet" "${BENCH_DATA_SPECIFIC_DIR}/input-data"
 
-# "${BENCHER_EXEC_PATH}" \
-#     -v --batches "${BATCHES}" --repeat "${REPEATS}" \
-#     "sosd-u64" "brietree-btree" "${SAMPLE_SIZE}" "/home/declan/repos/github/learnedsystems/SOSD/data/wiki_ts_200M_uint64" bench-data/run.parquet
+# Take combined parquet and preprocess it for the heatmap and IQR plots
+cargo run --release --bin preprocess -- \
+    --input "${BENCH_DATA_SPECIFIC_DIR}/data-combined.parquet" --output-dir "${BENCH_DATA_SPECIFIC_DIR}/data-processed/"
 
-# "${BENCHER_EXEC_PATH}" \
-#     -v --batches "${BATCHES}" --repeat "${REPEATS}" \
-#     "sosd-u64" "brietree-btree" "${SAMPLE_SIZE}" "/home/declan/repos/github/learnedsystems/SOSD/data/fb_200M_uint64" bench-data/run.parquet
+# Plot the preprocessed data
+./plot.py --input-dir "${BENCH_DATA_SPECIFIC_DIR}/data-processed/" --output-dir "${BENCH_DATA_SPECIFIC_DIR}/plots/"

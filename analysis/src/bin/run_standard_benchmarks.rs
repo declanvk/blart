@@ -173,7 +173,7 @@ fn main() -> anyhow::Result<()> {
                     "    Load+Sample={load_and_sample:?} Insert={insert:?} \
                      Lookup+Delete={lookup_and_delete:?}"
                 );
-                eprintln!("    ETA: {:?}", estimate.estimate_completion());
+                eprintln!("    {}", estimate.display_estimate());
             }
 
             let id = BenchmarkRunId::new(sample_size, path, batch_size, *map_impl)
