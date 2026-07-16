@@ -33,7 +33,6 @@ impl BenchmarkRun {
     pub fn write_parquet(self, output: File) -> anyhow::Result<()> {
         let dataset = self.id.dataset.display().to_string();
         let batch_size = self.id.batch_size.0;
-        let batch_size_f64 = batch_size as f64;
         let sample_size = self.id.sample_size.0;
         let map_impl = self.id.map_impl.to_str();
         let map_impl_version = self.id.map_impl.version();
@@ -56,8 +55,8 @@ impl BenchmarkRun {
                 map_impl_version,
                 operation,
                 map_size: s.0 .0,
-                instruction_count: s.1.inst_count as f64 / batch_size_f64,
-                cycle_count: s.1.cycle_count as f64 / batch_size_f64,
+                instruction_count_sum: s.1.inst_count,
+                cycle_count_sum: s.1.cycle_count,
             }));
         }
 
@@ -91,10 +90,13 @@ struct BenchmarkParquetRecord {
     map_impl: &'static str,
     map_impl_version: &'static str,
     map_size: u64,
-    /// Average instruction count per operation within the batch
-    instruction_count: f64,
-    /// Average cycle count per operation within the batch
-    cycle_count: f64,
+    /// Total instruction count for the whole batch (raw perf reading, not
+    /// divided by batch size). Divide by `batch_size` downstream to get a
+    /// per-operation average that's comparable across runs with different
+    /// batch sizes.
+    instruction_count_sum: u64,
+    /// Total cycle count for the whole batch, see `instruction_count_sum`.
+    cycle_count_sum: u64,
 }
 
 /// This enum differentiates benchmark runs that used different map

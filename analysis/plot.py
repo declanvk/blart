@@ -88,9 +88,9 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
     map_impl_versions = df["map_impl_version"].to_list()
     operations = df["operation"].to_list()
     map_sizes = df["map_size"].cast(pl.UInt64).to_list()
-    medians = df["instruction_count_median"].to_list()
-    q25s = df["instruction_count_q25"].to_list()
-    q75s = df["instruction_count_q75"].to_list()
+    medians = df["instruction_count_avg_median"].to_list()
+    q25s = df["instruction_count_avg_q25"].to_list()
+    q75s = df["instruction_count_avg_q75"].to_list()
 
     individual: dict[tuple, list[tuple]] = defaultdict(list)
     for i in range(len(datasets)):
@@ -209,7 +209,7 @@ def render_heatmap_plots(df: pl.DataFrame, output_dir: Path) -> None:
     map_impl_versions = df["map_impl_version"].to_list()
     operations = df["operation"].to_list()
     map_sizes = df["map_size"].cast(pl.UInt64).to_list()
-    inst_counts = df["instruction_count"].cast(pl.Float64).to_list()
+    inst_counts = df["instruction_count_avg"].cast(pl.Float64).to_list()
 
     groups: dict[tuple, list[tuple]] = defaultdict(list)
     for i in range(len(datasets)):

@@ -47,7 +47,7 @@ Some explanations for my thinking:
  - Each batches' perf records are recorded with the size of the map prior to the start of the operations. This gives general state of the map so you can roughly say how many instructions it takes to insert/lookup/delete N keys when the map has M elements. This also gives a rough sort of timeline to the plotting later on.
  - The lookup and delete is interleaved because I wanted to also see lookup performance as it varied with map size.
  - We're using performance counters versus wall-clock because it reduces measurement error. Though it is not really the important metric, it correlates well with wall-clock time.
- - Instruction and cycle counts written to parquet are divided by batch size at write time, so they represent a per-operation average rather than a raw per-batch total
+ - Instruction and cycle counts written to parquet by the benchmark binaries are raw per-batch totals (`instruction_count_sum`/`cycle_count_sum`). The `preprocess` tool divides these by `batch_size` to compute a per-operation average (`instruction_count_avg`), so runs with different batch sizes remain comparable via plotting.
 
 ## Future Improvements
 

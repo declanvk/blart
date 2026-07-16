@@ -15,8 +15,14 @@ fn to_pl_path(p: &Path) -> anyhow::Result<PlRefPath> {
 /// per unique (dataset, batch_size, sample_size, map_impl, map_impl_version)
 /// combination:
 ///
-///   line-iqr-<hash>.parquet  — median/q25/q75 grouped by (operation, map_size)
-///   heatmap-<hash>.parquet   — raw (operation, map_size, instruction_count)
+///   line-iqr-<hash>.parquet  — median/q25/q75 of instruction_count_avg grouped
+///                              by (operation, map_size)
+///   heatmap-<hash>.parquet   — raw (operation, map_size, instruction_count_avg)
+///
+/// `instruction_count_avg` is computed here from the combined parquet's raw
+/// `instruction_count_sum` (total for the whole batch) divided by
+/// `batch_size`, giving a per-operation average that's comparable across runs
+/// with different batch sizes.
 ///
 /// Both file types include the metadata columns (dataset, batch_size,
 /// sample_size, map_impl, map_impl_version) so the `plot` binary can
@@ -138,17 +144,21 @@ fn write_line_iqr(
     map_impl_version: &str,
 ) -> Result<()> {
     let mut df = filtered
+        .with_column(
+            (col("instruction_count_sum").cast(DataType::Float64) / lit(batch_size as f64))
+                .alias("instruction_count_avg"),
+        )
         .group_by([col("operation"), col("map_size")])
         .agg([
-            col("instruction_count")
+            col("instruction_count_avg")
                 .median()
-                .alias("instruction_count_median"),
-            col("instruction_count")
+                .alias("instruction_count_avg_median"),
+            col("instruction_count_avg")
                 .quantile(lit(0.25), QuantileMethod::Linear)
-                .alias("instruction_count_q25"),
-            col("instruction_count")
+                .alias("instruction_count_avg_q25"),
+            col("instruction_count_avg")
                 .quantile(lit(0.75), QuantileMethod::Linear)
-                .alias("instruction_count_q75"),
+                .alias("instruction_count_avg_q75"),
         ])
         .with_column(lit(dataset).alias("dataset"))
         .with_column(lit(batch_size).cast(DataType::UInt64).alias("batch_size"))
@@ -181,7 +191,8 @@ fn write_heatmap(
         .select([
             col("operation"),
             col("map_size"),
-            col("instruction_count"),
+            (col("instruction_count_sum").cast(DataType::Float64) / lit(batch_size as f64))
+                .alias("instruction_count_avg"),
             lit(dataset).alias("dataset"),
             lit(batch_size).cast(DataType::UInt64).alias("batch_size"),
             lit(sample_size).cast(DataType::UInt64).alias("sample_size"),
