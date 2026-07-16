@@ -17,7 +17,8 @@ trap popd EXIT
 
 readonly BENCH_DATA_ROOT_DIR="/home/${USER}/data/blart-bench-results"
 readonly BENCH_DESCRIPTION="$(echo "$@" | iconv -t ascii//TRANSLIT | tr -dc '[:alnum:]\n\r ' | tr '[:upper:]' '[:lower:]' | tr -s ' ' '-')"
-readonly BENCH_DATA_SPECIFIC_DIR="${BENCH_DATA_ROOT_DIR}/$(date +%F)-${BENCH_DESCRIPTION}"
+readonly TODAY="$(date +%F)"
+readonly BENCH_DATA_SPECIFIC_DIR="${BENCH_DATA_ROOT_DIR}/${TODAY}-${BENCH_DESCRIPTION}"
 
 # .
 # ├── data-combined.parquet
@@ -26,13 +27,16 @@ readonly BENCH_DATA_SPECIFIC_DIR="${BENCH_DATA_ROOT_DIR}/$(date +%F)-${BENCH_DES
 # └── plots/
 mkdir -p "${BENCH_DATA_SPECIFIC_DIR}/input-data/" "${BENCH_DATA_SPECIFIC_DIR}/data-processed/" "${BENCH_DATA_SPECIFIC_DIR}/plots/"
 
-readonly SAMPLE_PCT="0.5"
-readonly NUM_BATCHES="200"
-readonly REPEAT="100"
+# readonly SAMPLE_PCT="0.5"
+readonly SAMPLE_PCT="0.001"
+# readonly NUM_BATCHES="200"
+readonly NUM_BATCHES="100"
+# readonly REPEAT="100"
+readonly REPEAT="1000"
 
 hash_to_number() {
     local input="${1}"
-    local hash=$(echo -n "$FQDN" | md5sum | awk '{print $1}')
+    local hash=$(echo -n "$input" | md5sum | awk '{print $1}')
     local seed=$((0x${hash:0:8}))
     echo "${seed}"
 }

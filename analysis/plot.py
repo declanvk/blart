@@ -85,6 +85,7 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
     batch_sizes = df["batch_size"].cast(pl.UInt64).to_list()
     sample_sizes = df["sample_size"].cast(pl.UInt64).to_list()
     map_impls = df["map_impl"].to_list()
+    map_impl_versions = df["map_impl_version"].to_list()
     operations = df["operation"].to_list()
     map_sizes = df["map_size"].cast(pl.UInt64).to_list()
     medians = df["instruction_count_median"].to_list()
@@ -98,6 +99,7 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
             batch_sizes[i],
             sample_sizes[i],
             map_impls[i],
+            map_impl_versions[i],
             operations[i],
         )
         individual[key].append((map_sizes[i], medians[i], q25s[i], q75s[i]))
@@ -106,28 +108,29 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
         series.sort(key=lambda t: t[0])
 
     for key, series in individual.items():
-        dataset, batch_size, sample_size, map_impl, operation = key
-        title = f"'{map_impl}' {capitalize(operation)} Instruction Count vs Map Size"
+        dataset, batch_size, sample_size, map_impl, map_impl_version, operation = key
+        title = f"'{map_impl} {map_impl_version}' {capitalize(operation)} Instruction Count vs Map Size"
         subtitle = (
             f"Dataset: {Path(dataset).name} | batch={batch_size} | sample={sample_size}"
         )
         d = op_dir(output_dir, dataset, batch_size, sample_size, operation)
         draw_line_iqr_chart(
-            d / f"{map_impl}-line-iqr.png",
+            d / f"{map_impl}-{map_impl_version}-line-iqr.png",
             title,
             subtitle,
             [(map_impl, tab10_color(0), series)],
         )
 
-    comparison: dict[tuple, dict[str, list[tuple]]] = defaultdict(dict)
+    comparison: dict[tuple, dict[tuple[str, str], list[tuple]]] = defaultdict(dict)
     for (
         dataset,
         batch_size,
         sample_size,
         map_impl,
+        map_impl_version,
         operation,
     ), series in individual.items():
-        comparison[(dataset, batch_size, sample_size, operation)][map_impl] = series
+        comparison[(dataset, batch_size, sample_size, operation)][(map_impl, map_impl_version)] = series
 
     for (dataset, batch_size, sample_size, operation), by_impl in comparison.items():
         if len(by_impl) < 2:
@@ -142,7 +145,10 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
             d / "comparison-line-iqr.png",
             title,
             subtitle,
-            [(name, tab10_color(i), pts) for i, (name, pts) in enumerate(impls)],
+            [
+                (f"{map_impl} {map_impl_version}", tab10_color(i), pts)
+                for i, ((map_impl, map_impl_version), pts) in enumerate(impls)
+            ],
         )
 
 
@@ -200,6 +206,7 @@ def render_heatmap_plots(df: pl.DataFrame, output_dir: Path) -> None:
     batch_sizes = df["batch_size"].cast(pl.UInt64).to_list()
     sample_sizes = df["sample_size"].cast(pl.UInt64).to_list()
     map_impls = df["map_impl"].to_list()
+    map_impl_versions = df["map_impl_version"].to_list()
     operations = df["operation"].to_list()
     map_sizes = df["map_size"].cast(pl.UInt64).to_list()
     inst_counts = df["instruction_count"].cast(pl.UInt64).to_list()
@@ -211,6 +218,7 @@ def render_heatmap_plots(df: pl.DataFrame, output_dir: Path) -> None:
             batch_sizes[i],
             sample_sizes[i],
             map_impls[i],
+            map_impl_versions[i],
             operations[i],
         )
         groups[key].append((map_sizes[i], inst_counts[i]))
@@ -220,9 +228,10 @@ def render_heatmap_plots(df: pl.DataFrame, output_dir: Path) -> None:
         batch_size,
         sample_size,
         map_impl,
+        map_impl_version,
         operation,
     ), points in groups.items():
-        title = f"'{map_impl}' {capitalize(operation)} Instruction Count vs Map Size (heatmap)"
+        title = f"'{map_impl} {map_impl_version}' {capitalize(operation)} Instruction Count vs Map Size (heatmap)"
         subtitle = (
             f"Dataset: {Path(dataset).name} | batch={batch_size} | sample={sample_size}"
         )
@@ -230,7 +239,7 @@ def render_heatmap_plots(df: pl.DataFrame, output_dir: Path) -> None:
         n_x_bins = sample_size // batch_size
         n_y_bins = n_x_bins // 2
         draw_heatmap_chart(
-            d / f"{map_impl}-heatmap.png",
+            d / f"{map_impl}-{map_impl_version}-heatmap.png",
             title,
             subtitle,
             points,

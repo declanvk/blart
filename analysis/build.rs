@@ -10,11 +10,11 @@ fn main() {
     // Rerun if git state or the lock file changes.
     let git_dir = workspace_root.join(".git");
     println!("cargo:rerun-if-changed={}", git_dir.join("HEAD").display());
-    println!("cargo:rerun-if-changed={}", git_dir.join("index").display());
     println!(
         "cargo:rerun-if-changed={}",
         workspace_root.join("Cargo.lock").display()
     );
+    println!("cargo:rerun-if-env-changed=RUSTC");
 
     let rustc_version = resolve_rustc_version();
 
@@ -31,6 +31,14 @@ fn main() {
     let art_pkg = find_pkg("art");
     let brie_tree_pkg = find_pkg("brie-tree");
     let pstd_pkg = find_pkg("pstd");
+
+    let blart_src_dir = blart_pkg
+        .manifest_path
+        .parent()
+        .expect("manifest_path has no parent")
+        .as_std_path()
+        .join("src");
+    println!("cargo:rerun-if-changed={}", blart_src_dir.display());
 
     let blart_version = resolve_blart_version(blart_pkg, workspace_root);
 
