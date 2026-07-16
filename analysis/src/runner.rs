@@ -1,5 +1,4 @@
 use std::{
-    cmp,
     ffi::{CStr, CString},
     hash::Hash,
     hint, mem,
@@ -23,7 +22,7 @@ use crate::{
 /// Configuration for a single benchmark execution.
 pub struct RunConfig {
     pub size: usize,
-    pub batches: usize,
+    pub batch_size: usize,
     pub input_kind: DatasetKind,
     pub map_impl: MapImpl,
     pub input: PathBuf,
@@ -37,31 +36,14 @@ pub fn get_os_random_u64() -> anyhow::Result<u64> {
     Ok(u64::from_be_bytes(buf))
 }
 
-pub fn calc_batch_size(batches: usize, sample_len: usize, verbose: bool) -> anyhow::Result<usize> {
-    let num_batches = match sample_len % batches {
-        0 => batches,
-        _r => {
-            // Search upward from `batches+1` to `sample_len` for a num_batches that
-            // evenly divides sample_len. The original range `1..r` fails when r==1
-            // (empty range) or when sample_len is prime (no divisor in that range).
-            // The extended range always contains a solution because
-            // batches + (sample_len - batches) == sample_len, which divides itself.
-            (1..=(sample_len.saturating_sub(batches)))
-                .find(|x| sample_len.is_multiple_of(batches + x))
-                .map_or(sample_len, |x| x + batches)
-        },
-    };
-    if verbose {
-        eprintln!("    Final number of batches: {num_batches}");
-    }
-    let batch_size = cmp::max(sample_len / num_batches, 1);
-
+/// Validate that `batch_size` evenly divides `sample_size`.
+pub fn validate_batch_size(sample_size: usize, batch_size: usize) -> anyhow::Result<()> {
+    anyhow::ensure!(batch_size > 0, "batch size must be greater than 0");
     anyhow::ensure!(
-        sample_len.is_multiple_of(batch_size),
-        "sample size must be a multiple of {batch_size}"
+        sample_size.is_multiple_of(batch_size),
+        "sample size ({sample_size}) must be an exact multiple of batch size ({batch_size})"
     );
-
-    Ok(batch_size)
+    Ok(())
 }
 
 pub struct Perf {
@@ -183,28 +165,26 @@ pub fn load_and_run_benchmark(
     mut rng: Rng,
     perf: &mut Perf,
     timing: &mut Timing,
-) -> anyhow::Result<(BenchmarkRunResult, usize)> {
+) -> anyhow::Result<BenchmarkRunResult> {
     macro_rules! load_and_run_body {
         (sosd_u64; $map_ty:ty) => {{
             let sample =
                 load_sample_u64(config, &mut rng, timing).context("loading dataset sample")?;
-            let batch_size = calc_batch_size(config.batches, sample.len(), config.verbose)
-                .context("calculating batch size")?;
-            let result =
-                run_benchmark_specific::<u64, $map_ty>(rng, perf, timing, sample, batch_size)
-                    .context("running benchmark")?;
-            (result, batch_size)
+            run_benchmark_specific::<u64, $map_ty>(rng, perf, timing, sample, config.batch_size)
+                .context("running benchmark")?
         }};
         (cstring; $map_ty:ty) => {{
             let sample =
                 load_sample_cstring(config, &mut rng, timing).context("loading dataset sample")?;
             let sample_borrow = sample.iter().map(CString::as_c_str).collect();
-            let batch_size = calc_batch_size(config.batches, sample.len(), config.verbose)
-                .context("calculating batch size")?;
-            let result =
-                run_benchmark_specific::<_, $map_ty>(rng, perf, timing, sample_borrow, batch_size)
-                    .context("running benchmark")?;
-            (result, batch_size)
+            run_benchmark_specific::<_, $map_ty>(
+                rng,
+                perf,
+                timing,
+                sample_borrow,
+                config.batch_size,
+            )
+            .context("running benchmark")?
         }};
     }
 

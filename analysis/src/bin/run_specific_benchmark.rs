@@ -9,7 +9,7 @@ use anyhow::Context;
 use blart_analysis::{
     benchmark::{BenchmarkRun, BenchmarkRunId, EstimateCompletionUniform, MapImpl, Timing},
     datasets::DatasetKind,
-    runner::{get_os_random_u64, load_and_run_benchmark, Perf, RunConfig},
+    runner::{get_os_random_u64, load_and_run_benchmark, validate_batch_size, Perf, RunConfig},
 };
 use data_encoding::HEXLOWER;
 use fastrand::Rng;
@@ -30,13 +30,9 @@ struct Args {
     #[argh(option, default = "1")]
     repeat: u32,
 
-    /// number of batches to split the insert/lookup/delete operations into
-    ///
-    /// More batches means that the pool of measurements is smaller for
-    /// insert/delete aggregation later, but makes the resulting graph more
-    /// fine-grained.
-    #[argh(option, default = "100")]
-    batches: usize,
+    /// number of operations per batch
+    #[argh(option)]
+    batch_size: usize,
 
     /// the kind of input dataset
     #[argh(positional)]
@@ -68,6 +64,9 @@ fn main() -> anyhow::Result<()> {
         eprintln!("{args:?}");
     }
 
+    validate_batch_size(args.size, args.batch_size)
+        .context("sample size must be an exact multiple of --batch-size")?;
+
     let mut perf = Perf::new().context("setting up perf counters")?;
     let repetitions = cmp::max(args.repeat, 1);
     const SAMPLES: usize = MapImpl::ALL.len() * 2;
@@ -90,7 +89,7 @@ fn main() -> anyhow::Result<()> {
 
         let config = RunConfig {
             size: args.size,
-            batches: args.batches,
+            batch_size: args.batch_size,
             input_kind: args.input_kind,
             map_impl: args.map_impl,
             input: args.input.clone(),
@@ -98,7 +97,7 @@ fn main() -> anyhow::Result<()> {
             seed: args.seed,
         };
 
-        let (result, batch_size) = load_and_run_benchmark(&config, rng, &mut perf, &mut timing)?;
+        let result = load_and_run_benchmark(&config, rng, &mut perf, &mut timing)?;
 
         if verbose {
             estimate.record(&timing);
@@ -114,7 +113,7 @@ fn main() -> anyhow::Result<()> {
             eprintln!("{}", estimate.display_estimate());
         }
 
-        let id = BenchmarkRunId::new(args.size, &args.input, batch_size, args.map_impl)
+        let id = BenchmarkRunId::new(args.size, &args.input, args.batch_size, args.map_impl)
             .context("creating identifier for benchmark run")?;
 
         if let Some(parent) = args.output.as_path().parent() {

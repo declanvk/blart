@@ -27,12 +27,9 @@ readonly BENCH_DATA_SPECIFIC_DIR="${BENCH_DATA_ROOT_DIR}/${TODAY}-${BENCH_DESCRI
 # └── plots/
 mkdir -p "${BENCH_DATA_SPECIFIC_DIR}/input-data/" "${BENCH_DATA_SPECIFIC_DIR}/data-processed/" "${BENCH_DATA_SPECIFIC_DIR}/plots/"
 
-# readonly SAMPLE_PCT="0.5"
-readonly SAMPLE_PCT="0.001"
-# readonly NUM_BATCHES="200"
-readonly NUM_BATCHES="100"
-# readonly REPEAT="100"
-readonly REPEAT="1000"
+readonly SAMPLE_SIZE="2000"
+readonly BATCH_SIZE="20"
+readonly REPEAT="500"
 
 hash_to_number() {
     local input="${1}"
@@ -45,7 +42,7 @@ readonly SEED="$(hash_to_number "${BENCH_DESCRIPTION}")"
 # Generate data
 cargo run --release --bin run_standard_benchmarks -- \
     --output "${BENCH_DATA_SPECIFIC_DIR}/input-data/run.parquet" \
-    --pct "${SAMPLE_PCT}" --batches "${NUM_BATCHES}" --repeat "${REPEAT}"  --seed "${SEED}" --verbose
+    --sample-size "${SAMPLE_SIZE}" --batch-size "${BATCH_SIZE}" --repeat "${REPEAT}"  --seed "${SEED}" --verbose
 
 # Comine output parquet files
 cargo run --release --bin ingest -- \

@@ -14,12 +14,12 @@ The `run_standard_benchmarks.rs` binary works like this:
  3. Create a list of dataset (SOSD, urls, etc) + map implementation (std, blart, brietree, etc). Some map impls are only applicable to some datasets, due to missing support for variable length keys.
  4. Set up the perf context and the time tracker. The perf context is used to count instructions and prevent the benchmark runner from migrating threads
  5. For each pair of (dataset, map implementation):
-    1. Calculate the overall dataset size and the sample size based on the CLI args
+    1. Sample size is taken directly from the `--sample-size` CLI arg — the same absolute value is used for every dataset/map-impl pair, with no scaling by dataset size. The overall dataset size is only looked up (and only when `--verbose` is set) for informational logging.
     2. For each repetitions, where number of repetitions determined by CLI arg
         1. Create an rng with the predetermined seed, or a seed from OS rand source
         2. The seed + all other cli args + dataset name + map impl make up the run configuration, which is important for all the following steps
         3. Use the run config to load a random sample (of predetermined size)
-        4. Calculate the batch size, where a batch is an even divisor of the sample size. Also calculate the batch ranges, which are indexing ranges which will be used to select subsets of the sample
+        4. Batch size is taken directly from the `--batch-size` CLI arg; validate that it evenly divides the sample size, erroring out immediately if not. Also calculate the batch ranges, which are indexing ranges which will be used to select subsets of the sample
         5. For each batch of keys:
             1. Record map size
             2. Start recording performance metrics
@@ -47,6 +47,7 @@ Some explanations for my thinking:
  - Each batches' perf records are recorded with the size of the map prior to the start of the operations. This gives general state of the map so you can roughly say how many instructions it takes to insert/lookup/delete N keys when the map has M elements. This also gives a rough sort of timeline to the plotting later on.
  - The lookup and delete is interleaved because I wanted to also see lookup performance as it varied with map size.
  - We're using performance counters versus wall-clock because it reduces measurement error. Though it is not really the important metric, it correlates well with wall-clock time.
+ - Instruction and cycle counts written to parquet are divided by batch size at write time, so they represent a per-operation average rather than a raw per-batch total
 
 ## Future Improvements
 

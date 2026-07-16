@@ -109,7 +109,7 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
 
     for key, series in individual.items():
         dataset, batch_size, sample_size, map_impl, map_impl_version, operation = key
-        title = f"'{map_impl} {map_impl_version}' {capitalize(operation)} Instruction Count vs Map Size"
+        title = f"'{map_impl} {map_impl_version}' {capitalize(operation)} Instructions per Operation vs Map Size"
         subtitle = (
             f"Dataset: {Path(dataset).name} | batch={batch_size} | sample={sample_size}"
         )
@@ -135,7 +135,7 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
     for (dataset, batch_size, sample_size, operation), by_impl in comparison.items():
         if len(by_impl) < 2:
             continue
-        title = f"{capitalize(operation)} Instruction Count vs Map Size (comparison)"
+        title = f"{capitalize(operation)} Instructions per Operation vs Map Size (comparison)"
         subtitle = (
             f"Dataset: {Path(dataset).name} | batch={batch_size} | sample={sample_size}"
         )
@@ -176,7 +176,7 @@ def draw_line_iqr_chart(
     ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: si_format(v)))
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: si_format(v)))
     ax.set_xlabel("Map Size")
-    ax.set_ylabel("Instruction Count (median)")
+    ax.set_ylabel("Instructions per Operation (median)")
 
     for name, color, pts in series:
         if not pts:
@@ -209,7 +209,7 @@ def render_heatmap_plots(df: pl.DataFrame, output_dir: Path) -> None:
     map_impl_versions = df["map_impl_version"].to_list()
     operations = df["operation"].to_list()
     map_sizes = df["map_size"].cast(pl.UInt64).to_list()
-    inst_counts = df["instruction_count"].cast(pl.UInt64).to_list()
+    inst_counts = df["instruction_count"].cast(pl.Float64).to_list()
 
     groups: dict[tuple, list[tuple]] = defaultdict(list)
     for i in range(len(datasets)):
@@ -231,7 +231,7 @@ def render_heatmap_plots(df: pl.DataFrame, output_dir: Path) -> None:
         map_impl_version,
         operation,
     ), points in groups.items():
-        title = f"'{map_impl} {map_impl_version}' {capitalize(operation)} Instruction Count vs Map Size (heatmap)"
+        title = f"'{map_impl} {map_impl_version}' {capitalize(operation)} Instructions per Operation vs Map Size (heatmap)"
         subtitle = (
             f"Dataset: {Path(dataset).name} | batch={batch_size} | sample={sample_size}"
         )
@@ -309,7 +309,7 @@ def draw_heatmap_chart(
     ax.xaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: si_format(v)))
     ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda v, _: si_format(v)))
     ax.set_xlabel("Map Size")
-    ax.set_ylabel("Instruction Count (binned)")
+    ax.set_ylabel("Instructions per Operation (binned)")
 
     # viridis_r: low count → bright yellow, high count → dark purple — matches Rust's
     # inverted VIRIDIS (eval_rational(max_count - count, max_count)).

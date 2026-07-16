@@ -9,7 +9,7 @@ use anyhow::Context;
 use blart_analysis::{
     benchmark::{BenchmarkRun, BenchmarkRunId, EstimateCompletionVaried, MapImpl, Timing},
     datasets::{cstring_dataset_count, sosd_u64_dataset_size, DatasetKind},
-    runner::{get_os_random_u64, load_and_run_benchmark, Perf, RunConfig},
+    runner::{get_os_random_u64, load_and_run_benchmark, validate_batch_size, Perf, RunConfig},
 };
 use data_encoding::HEXLOWER;
 use fastrand::Rng;
@@ -42,13 +42,13 @@ const CSTRING_MAP_IMPLS: &[MapImpl] = &[
 /// Run benchmarks for all standard datasets and map implementations.
 #[derive(Debug, argh::FromArgs)]
 struct Args {
-    /// percentage of each dataset to sample (0 < pct <= 100)
+    /// number of entries to sample from each dataset
     #[argh(option)]
-    pct: f64,
+    sample_size: usize,
 
-    /// number of batches to split operations into
-    #[argh(option, default = "400")]
-    batches: usize,
+    /// number of operations per batch
+    #[argh(option)]
+    batch_size: usize,
 
     /// number of times to repeat each benchmark
     #[argh(option, default = "100")]
@@ -71,11 +71,8 @@ struct Args {
 fn main() -> anyhow::Result<()> {
     let args: Args = argh::from_env();
 
-    anyhow::ensure!(
-        args.pct > 0.0 && args.pct <= 100.0,
-        "--pct must be in the range (0, 100], got {}",
-        args.pct
-    );
+    validate_batch_size(args.sample_size, args.batch_size)
+        .context("--sample-size must be an exact multiple of --batch-size")?;
 
     // Build the list of valid (kind, path, map_impl) triples, skipping missing
     // files.
@@ -119,7 +116,7 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    let mut cached_dataset_size = HashMap::new();
+    let mut cached_dataset_size: HashMap<(&DatasetKind, &PathBuf), usize> = HashMap::new();
 
     for rep in 0..args.repeat {
         if args.verbose {
@@ -127,24 +124,17 @@ fn main() -> anyhow::Result<()> {
         }
 
         for (kind, path, map_impl) in &pairs {
-            let (total_size, sample_size) = match cached_dataset_size.entry((kind, path)) {
-                Entry::Occupied(occupied) => *occupied.get(),
-                Entry::Vacant(vacant) => {
-                    let total_size = dataset_size(kind, path)?;
-                    let sample_size = ((total_size as f64 * args.pct / 100.0).round() as usize)
-                        .clamp(1, total_size);
-                    *vacant.insert((total_size, sample_size))
-                },
-            };
-
             if args.verbose {
+                let total_size = match cached_dataset_size.entry((kind, path)) {
+                    Entry::Occupied(occupied) => *occupied.get(),
+                    Entry::Vacant(vacant) => *vacant.insert(dataset_size(kind, path)?),
+                };
                 eprintln!(
-                    "  Dataset: {} ({} entries) | map: {} | sample: {} ({:.4}%)",
+                    "  Dataset: {} ({} entries) | map: {} | sample: {}",
                     path.display(),
                     total_size,
                     map_impl,
-                    sample_size,
-                    args.pct,
+                    args.sample_size,
                 );
             }
 
@@ -156,8 +146,8 @@ fn main() -> anyhow::Result<()> {
             };
 
             let config = RunConfig {
-                size: sample_size,
-                batches: args.batches,
+                size: args.sample_size,
+                batch_size: args.batch_size,
                 input_kind: *kind,
                 map_impl: *map_impl,
                 input: path.clone(),
@@ -166,7 +156,7 @@ fn main() -> anyhow::Result<()> {
             };
 
             let mut timing = Timing::default();
-            let (result, batch_size) = load_and_run_benchmark(&config, rng, &mut perf, &mut timing)
+            let result = load_and_run_benchmark(&config, rng, &mut perf, &mut timing)
                 .with_context(|| {
                     format!("running benchmark for {} with {}", path.display(), map_impl)
                 })?;
@@ -185,7 +175,7 @@ fn main() -> anyhow::Result<()> {
                 eprintln!("    {}", estimate.display_estimate());
             }
 
-            let id = BenchmarkRunId::new(sample_size, path, batch_size, *map_impl)
+            let id = BenchmarkRunId::new(args.sample_size, path, args.batch_size, *map_impl)
                 .context("creating benchmark run id")?;
 
             write_result(BenchmarkRun { id, result }, &args.output)?;
