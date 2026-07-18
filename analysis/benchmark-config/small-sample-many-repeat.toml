@@ -1,0 +1,7 @@
+description = """
+This benchmark focuses on the performance of treemaps on the smaller side, but runs the benchmarks with a larger number of repeats.
+Batch size is also smaller so that there are an appropriate number of map size data points. The hope is that more repeats gets
+better precision at small size.""""
+sample_size = 2000
+batch_size = 20
+repeat = 500
