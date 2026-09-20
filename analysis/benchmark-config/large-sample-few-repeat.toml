@@ -1,0 +1,6 @@
+description = """
+This benchmark covers large map sizes to show the behavior of the implementation as the size grows. It should showcase algorithmic differences
+and run only a smallish number of repeats, to balance execution time with measurement confidence.""""
+sample_size = 40000000
+batch_size = 10000
+repeat = 100

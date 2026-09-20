@@ -77,6 +77,13 @@ def tab10_color(i: int) -> tuple:
     return matplotlib.colormaps["tab10"](i % 10)
 
 
+def build_map_impl_colors(
+    map_impls: list[str], map_impl_versions: list[str]
+) -> dict[tuple[str, str], tuple]:
+    keys = sorted(set(zip(map_impls, map_impl_versions)))
+    return {key: tab10_color(i) for i, key in enumerate(keys)}
+
+
 # --- Line-IQR ---
 
 
@@ -91,6 +98,8 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
     medians = df["instruction_count_avg_median"].to_list()
     q25s = df["instruction_count_avg_q25"].to_list()
     q75s = df["instruction_count_avg_q75"].to_list()
+
+    map_impl_colors = build_map_impl_colors(map_impls, map_impl_versions)
 
     individual: dict[tuple, list[tuple]] = defaultdict(list)
     for i in range(len(datasets)):
@@ -118,7 +127,7 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
             d / f"{map_impl}-{map_impl_version}-line-iqr.png",
             title,
             subtitle,
-            [(map_impl, tab10_color(0), series)],
+            [(map_impl, map_impl_colors[(map_impl, map_impl_version)], series)],
         )
 
     comparison: dict[tuple, dict[tuple[str, str], list[tuple]]] = defaultdict(dict)
@@ -146,8 +155,12 @@ def render_line_iqr_plots(df: pl.DataFrame, output_dir: Path) -> None:
             title,
             subtitle,
             [
-                (f"{map_impl} {map_impl_version}", tab10_color(i), pts)
-                for i, ((map_impl, map_impl_version), pts) in enumerate(impls)
+                (
+                    f"{map_impl} {map_impl_version}",
+                    map_impl_colors[(map_impl, map_impl_version)],
+                    pts,
+                )
+                for (map_impl, map_impl_version), pts in impls
             ],
         )
 
