@@ -314,14 +314,14 @@ fn split_off_node16() {
 
 #[test]
 fn split_off_node48() {
-    let keys: Vec<Key> = (0..17u8).map(|byte| Box::from([byte])).collect();
+    let keys: Vec<Key> = (0..33u8).map(|byte| Box::from([byte])).collect();
 
-    // Neither half fits in a Node48, so the original node is deallocated
+    // Neither half needs a Node48, so the original node is deallocated
     assert_eq!(
-        check_split_off::<16>(&keys, &[8]),
+        check_split_off::<16>(&keys, &[16]),
         SplitShape::Normal {
             left: NodeType::Node16,
-            right: NodeType::Node16
+            right: NodeType::Node32
         }
     );
 
@@ -330,8 +330,16 @@ fn split_off_node48() {
     assert_eq!(
         check_split_off::<16>(&keys, &[20]),
         SplitShape::Normal {
+            left: NodeType::Node32,
+            right: NodeType::Node32
+        }
+    );
+    // The left half still needs a Node48
+    assert_eq!(
+        check_split_off::<16>(&keys, &[40]),
+        SplitShape::Normal {
             left: NodeType::Node48,
-            right: NodeType::Node48
+            right: NodeType::Node16
         }
     );
 }
@@ -343,8 +351,8 @@ fn split_off_node256() {
     assert_eq!(
         check_split_off::<16>(&keys, &[24]),
         SplitShape::Normal {
-            left: NodeType::Node48,
-            right: NodeType::Node48
+            left: NodeType::Node32,
+            right: NodeType::Node32
         }
     );
 

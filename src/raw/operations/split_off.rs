@@ -9,9 +9,9 @@ use core::{
 use crate::{
     AsBytes, OpaqueNodePtr,
     raw::{
-        ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNode4, InnerNode16, InnerNode48,
-        InnerNodeCommon, InnerNodeDirect, InnerNodeType, LeafNode, NodePtr, PrefixMatch,
-        match_concrete_inner_node_ptr, match_concrete_node_ptr,
+        ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNode4, InnerNode16, InnerNode32,
+        InnerNode48, InnerNodeCommon, InnerNodeDirect, InnerNodeType, LeafNode, NodePtr,
+        PrefixMatch, match_concrete_inner_node_ptr, match_concrete_node_ptr,
         operations::{maximum_unchecked, minimum_unchecked},
     },
 };
@@ -703,6 +703,9 @@ impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
                 },
                 InnerNodeType::Node16 => {
                     build_inner_node!(InnerNode16)
+                },
+                InnerNodeType::Node32 => {
+                    build_inner_node!(InnerNode32)
                 },
                 InnerNodeType::Node48 => {
                     build_inner_node!(InnerNode48)
