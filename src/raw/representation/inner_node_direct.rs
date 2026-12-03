@@ -85,6 +85,15 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNodeCommon<K, V, PREFIX_LEN>
         &self.header
     }
 
+    fn num_children(&self) -> usize {
+        match self.header.raw_num_children() {
+            // The header stores the count modulo 256, so 0 means either no children or all 256.
+            // A full node has a child in every slot, so the first slot tells the two apart.
+            0 if self.child_pointers[0].is_some() => 256,
+            num_children => num_children,
+        }
+    }
+
     fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
         self.child_pointers[usize::from(key_fragment)]
     }
@@ -343,6 +352,46 @@ mod tests {
         );
 
         n.grow();
+    }
+
+    #[test]
+    fn num_children_wraps_at_256() {
+        let mut leaves: Vec<LeafNode<Box<[u8]>, (), 16>> = (0..256)
+            .map(|_| LeafNode::with_no_siblings(vec![].into(), ()))
+            .collect();
+        let v: Vec<_> = leaves
+            .iter_mut()
+            .map(|l| NodePtr::from(l).to_opaque())
+            .collect();
+
+        let mut n =
+            InnerNodeDirect::<Box<[u8]>, (), 16>::from_two_children(&[], 0, (0, v[0]), (1, v[1]));
+        for key in 2..=255u8 {
+            n.write_child(key, v[usize::from(key)]);
+        }
+
+        // The header count wraps to 0, but the node still reports all 256 children
+        assert_eq!(n.header.raw_num_children(), 0);
+        assert_eq!(n.num_children(), 256);
+        assert!(n.is_full());
+
+        // Overwriting an existing child does not change the count
+        n.write_child(0, v[255]);
+        assert_eq!(n.num_children(), 256);
+
+        assert_eq!(n.remove_child(0), Some(v[255]));
+        assert_eq!(n.header.raw_num_children(), 255);
+        assert_eq!(n.num_children(), 255);
+        assert!(!n.is_full());
+
+        n.write_child(0, v[0]);
+        assert_eq!(n.num_children(), 256);
+
+        for key in 0..=255u8 {
+            assert_eq!(n.remove_child(key), Some(v[usize::from(key)]));
+        }
+        assert_eq!(n.header.raw_num_children(), 0);
+        assert_eq!(n.num_children(), 0);
     }
 
     #[test]

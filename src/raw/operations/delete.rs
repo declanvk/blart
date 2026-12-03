@@ -59,7 +59,7 @@ unsafe fn remove_child_from_inner_node_and_compress<
         );
     }
 
-    if inner_node.header().num_children() == 1 {
+    if inner_node.num_children() == 1 {
         // need to compress node into child
 
         // SAFETY: The iterator only lasts until the remaining child is pulled out, then
@@ -108,7 +108,7 @@ unsafe fn remove_child_from_inner_node_and_compress<
         }
 
         Some(child_node_ptr)
-    } else if N::TYPE.should_shrink_inner_node(inner_node.header().num_children()) {
+    } else if N::TYPE.should_shrink_inner_node(inner_node.num_children()) {
         let new_inner_node = inner_node.shrink();
 
         let new_inner_node_ptr = NodePtr::allocate_node_ptr(new_inner_node, alloc).to_opaque();

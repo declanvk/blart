@@ -107,10 +107,10 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> From<&InnerNodeDirect<K, 
         };
 
         assert!(
-            value.header().num_children() <= SIZE,
+            value.num_children() <= SIZE,
             "Cannot shrink a InnerNodeDirect when it has more than {SIZE} children. Currently has \
              [{}] children.",
-            value.header().num_children()
+            value.num_children()
         );
 
         let header = value.header().clone();
@@ -163,8 +163,8 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeIndirect<K, V, P
         unsafe {
             // SAFETY: The array prefix with length `header.num_children` is guaranteed to
             // be initialized
-            core::hint::assert_unchecked(self.header.num_children() <= self.child_pointers.len());
-            self.child_pointers[..self.header.num_children()].assume_init_ref()
+            core::hint::assert_unchecked(self.num_children() <= self.child_pointers.len());
+            self.child_pointers[..self.num_children()].assume_init_ref()
         }
     }
 }
@@ -210,7 +210,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K,
             // overwrite existing
             usize::from(index)
         } else {
-            let child_index = self.header.num_children();
+            let child_index = self.num_children();
             // The contract of this functions says that it will panic on insert of a new child if
             // the node is full.
             assert!(child_index < self.child_pointers.len(), "node is full");
@@ -245,7 +245,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K,
 
         // Copy all the child_pointer values in higher indices down by one.
         self.child_pointers.copy_within(
-            (usize::from(restricted_index) + 1)..self.header.num_children(),
+            (usize::from(restricted_index) + 1)..self.header.raw_num_children(),
             usize::from(restricted_index),
         );
 

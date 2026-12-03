@@ -85,7 +85,7 @@ impl InnerNodeStats {
     {
         self.count += 1;
         self.total_slots += *N::TYPE.capacity_range().end();
-        self.sum_slots += t.header().num_children();
+        self.sum_slots += t.num_children();
 
         self.total_header_bytes += PREFIX_LEN;
         self.sum_prefix_len_bytes += t.header().prefix_len();
