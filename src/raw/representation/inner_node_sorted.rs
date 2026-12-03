@@ -55,10 +55,10 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> From<&InnerNodeDirect<K, 
 {
     fn from(value: &InnerNodeDirect<K, V, PREFIX_LEN>) -> Self {
         assert!(
-            value.header().num_children() <= SIZE,
+            value.num_children() <= SIZE,
             "Cannot shrink a InnerNodeDirect when it has more than {SIZE} children. Currently has \
              [{}] children.",
-            value.header().num_children()
+            value.num_children()
         );
 
         let header = value.header().clone();
@@ -84,10 +84,10 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize, const OTHER_SIZE: usize>
 {
     fn from(value: &InnerNodeIndirect<K, V, PREFIX_LEN, OTHER_SIZE>) -> Self {
         assert!(
-            value.header().num_children() <= SIZE,
+            value.num_children() <= SIZE,
             "Cannot shrink a InnerNodeIndirect when it has more than {SIZE} children. Currently \
              has [{}] children.",
-            value.header().num_children()
+            value.num_children()
         );
 
         let header = value.header().clone();
@@ -143,7 +143,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeSorted<K, V, PRE
         // SAFETY: The array prefix with length `header.num_children` is guaranteed to
         // be initialized
         unsafe {
-            let num_children = self.header.num_children();
+            let num_children = self.num_children();
             core::hint::assert_unchecked(num_children <= self.keys.len());
 
             (
@@ -201,7 +201,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeSorted<K, V, PRE
         key_fragment: u8,
         child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>,
     ) {
-        let idx = self.header.num_children();
+        let idx = self.num_children();
         unsafe { self.write_child_at(idx, key_fragment, child_pointer) };
         self.header.inc_num_children();
     }
@@ -232,19 +232,19 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeSorted<K, V, PRE
         &self,
     ) -> InnerNodeSorted<K, V, PREFIX_LEN, NEW_SIZE> {
         assert!(
-            self.header.num_children() <= NEW_SIZE,
+            self.num_children() <= NEW_SIZE,
             "Cannot change InnerNodeSorted<{}> to size {} when it has more than {} children. \
              Currently has [{}] children.",
             SIZE,
             NEW_SIZE,
             NEW_SIZE,
-            self.header.num_children()
+            self.num_children()
         );
 
         let header = self.header.clone();
         let mut keys = [0; NEW_SIZE];
         let mut child_pointers = [MaybeUninit::uninit(); NEW_SIZE];
-        let num_children = header.num_children();
+        let num_children = self.num_children();
 
         unsafe {
             // SAFETY: By construction the number of children in the header
@@ -321,7 +321,7 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeSorted<K, V, PRE
         let cmp = u8x16::splat(key_fragment)
             .simd_eq(u8x16::from_array(keys))
             .to_bitmask() as u32;
-        let mask = (1u32 << self.header.num_children()) - 1;
+        let mask = (1u32 << self.num_children()) - 1;
         let bitfield = cmp & mask;
         if bitfield != 0 {
             Some(bitfield.trailing_zeros() as usize)
@@ -357,12 +357,12 @@ impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeSorted<K, V, PRE
                 let cmp = u8x16::splat(key_fragment)
                     .simd_lt(u8x16::from_array(keys))
                     .to_bitmask() as u32;
-                let mask = (1u32 << self.header.num_children()) - 1;
+                let mask = (1u32 << self.num_children()) - 1;
                 let bitfield = cmp & mask;
                 if bitfield != 0 {
                     WritePoint::Shift(bitfield.trailing_zeros() as usize)
                 } else {
-                    WritePoint::Last(self.header.num_children())
+                    WritePoint::Last(self.num_children())
                 }
             },
         }
@@ -417,7 +417,7 @@ unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K,
     }
 
     fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>) {
-        let num_children = self.header.num_children();
+        let num_children = self.num_children();
         let write_point = self.find_write_point(key_fragment);
         if !matches!(write_point, WritePoint::Existing(_)) {
             assert!(
@@ -466,10 +466,14 @@ unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K,
         let child_ptr = mem::replace(&mut self.child_pointers[child_index], MaybeUninit::uninit());
 
         // Copy all the child_pointer and key values in higher indices down by one.
-        self.child_pointers
-            .copy_within((child_index + 1)..self.header.num_children(), child_index);
-        self.keys
-            .copy_within((child_index + 1)..self.header.num_children(), child_index);
+        self.child_pointers.copy_within(
+            (child_index + 1)..self.header.raw_num_children(),
+            child_index,
+        );
+        self.keys.copy_within(
+            (child_index + 1)..self.header.raw_num_children(),
+            child_index,
+        );
 
         self.header.dec_num_children();
         // SAFETY: This child pointer value is initialized because we got it by

@@ -10,13 +10,15 @@ use crate::{
 /// The common header for all inner nodes
 #[derive(Clone, PartialEq, Eq)]
 pub struct Header<const PREFIX_LEN: usize> {
-    /// Number of children of this inner node. This field has no meaning for
-    /// a leaf node.
+    /// Number of children of this inner node, modulo 256. This field has no
+    /// meaning for a leaf node.
     ///
-    /// This needs to be a [`u16`], since a node 256 can hold up to 256 children
-    /// if this was a [`u8`] (0-255) it would overflow when adding the last
-    /// element
-    num_children: u16,
+    /// An inner node can have between 0 and 256 children (inclusive), which is
+    /// one more value than a [`u8`] can hold. The count is stored modulo 256,
+    /// so 256 children are recorded as 0. Only a node 256 can reach 256
+    /// children, so only it needs to tell the two cases apart. See
+    /// [`InnerNodeCommon::num_children`](crate::raw::InnerNodeCommon::num_children).
+    num_children: u8,
     /// Number of bytes used by the prefix
     prefix_len: u32,
     /// The key prefix for this node.
@@ -70,9 +72,14 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
         (self.prefix_len as usize).min(PREFIX_LEN)
     }
 
-    /// Return the number of children of this node.
+    /// Return the number of children of this node, modulo 256.
+    ///
+    /// This is the exact number of children for every node type except node
+    /// 256, which records 256 children as 0. Prefer
+    /// [`InnerNodeCommon::num_children`](crate::raw::InnerNodeCommon::num_children),
+    /// which is exact for all node types.
     #[inline]
-    pub fn num_children(&self) -> usize {
+    pub fn raw_num_children(&self) -> usize {
         usize::from(self.num_children)
     }
 
@@ -123,16 +130,20 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
         self.prefix_len += new_len as u32;
     }
 
-    /// Increments the number of children
+    /// Increments the number of children.
+    ///
+    /// The count wraps from 255 to 0 when a node 256 gets its last child.
     #[inline]
     pub fn inc_num_children(&mut self) {
-        self.num_children += 1;
+        self.num_children = self.num_children.wrapping_add(1);
     }
 
-    /// Decrements the number of children
+    /// Decrements the number of children.
+    ///
+    /// The count wraps from 0 to 255 when a full node 256 loses a child.
     #[inline]
     pub fn dec_num_children(&mut self) {
-        self.num_children -= 1;
+        self.num_children = self.num_children.wrapping_sub(1);
     }
 
     /// Reset the number of children to 0.
@@ -199,6 +210,15 @@ impl<const PREFIX_LEN: usize> Debug for Header<PREFIX_LEN> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn header_size() {
+        // prefix_len (4 bytes) + num_children (1 byte) + prefix, rounded up to the alignment of 4
+        assert_eq!(core::mem::size_of::<Header<10>>(), 16);
+        assert_eq!(core::mem::size_of::<Header<11>>(), 16);
+        assert_eq!(core::mem::size_of::<Header<12>>(), 20);
+    }
 
     #[test]
     fn header_delete_prefix() {

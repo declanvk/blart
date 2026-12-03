@@ -296,6 +296,14 @@ pub unsafe trait InnerNodeCommon<K, V, const PREFIX_LEN: usize>: Sized {
     /// Get the `Header` from the [`InnerNode`]
     fn header(&self) -> &Header<PREFIX_LEN>;
 
+    /// Return the number of children of this node.
+    ///
+    /// The default implementation reads the count from the header, which is
+    /// exact for any node that holds at most 255 children.
+    fn num_children(&self) -> usize {
+        self.header().raw_num_children()
+    }
+
     /// Search through this node for a child node that corresponds to the given
     /// key fragment.
     fn lookup_child(&self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>>;
@@ -505,7 +513,7 @@ pub trait InnerNode<const PREFIX_LEN: usize>:
 
     /// Returns true if this node has no more space to store children.
     fn is_full(&self) -> bool {
-        self.header().num_children() >= *Self::TYPE.capacity_range().end()
+        self.num_children() >= *Self::TYPE.capacity_range().end()
     }
 }
 
@@ -1087,7 +1095,7 @@ mod tests {
             node.write_child(u8::try_from(idx + 2).unwrap(), leaf_pointer);
         }
 
-        assert_eq!(node.header().num_children(), num_children);
+        assert_eq!(node.num_children(), num_children);
 
         // generate list of interleaved `[(0, num_children - 1), (1, num_children -
         // 2), (2, num_children - 3), ..., (midpoint, num_children - midpoint + 1)]`
@@ -1108,7 +1116,7 @@ mod tests {
             assert_eq!(expected_max_leaf_node, max_leaf_node);
         }
 
-        assert_eq!(node.header().num_children(), 0);
+        assert_eq!(node.num_children(), 0);
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1150,7 +1158,7 @@ mod tests {
             node.write_child(*key, *leaf_pointer);
         }
 
-        assert_eq!(node.header().num_children(), child_keys.len());
+        assert_eq!(node.num_children(), child_keys.len());
 
         let key_for_pointer = |ptr: OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>| {
             let idx = leaf_pointers.iter().position(|p| *p == ptr).unwrap();

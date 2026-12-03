@@ -115,7 +115,7 @@ pub unsafe fn clone_unchecked<
                 // reference is scoped to this block, and does not escape
                 let inner = unsafe { inner_ptr.as_mut() };
                 inner.write_child(key_byte, new_node_ptr.to_opaque());
-                inner.header().num_children()
+                inner.num_children()
             },
         });
 
@@ -182,7 +182,7 @@ pub unsafe fn clone_unchecked<
         };
 
         // Get the expected number of children from the original header
-        let expected_num_children = inner.header().num_children();
+        let expected_num_children = inner.num_children();
         unfinished_nodes_stack.push((
             expected_num_children,
             ConcreteInnerNodePtr::from(new_node_ptr),
@@ -308,6 +308,13 @@ mod tests {
             [17; 2]
         }));
         check(generate_keys_skewed(if cfg!(miri) { 16 } else { 127 }));
+    }
+
+    #[test]
+    fn clone_full_node256() {
+        // The root is a node 256 with all 256 children
+        check((0..=255u8).map(|byte| [byte]));
+        check((0..=255u8).map(|byte| [0, 0, byte]));
     }
 
     #[test]
