@@ -14,7 +14,8 @@ pub use well_formed::*;
 
 pub use super::InnerNodeType;
 use super::{
-    InnerNode4, InnerNode16, InnerNode48, InnerNodeDirect, LeafNode, Node, NodePtr, OpaqueNodePtr,
+    InnerNode4, InnerNode16, InnerNode32, InnerNode48, InnerNodeDirect, LeafNode, Node, NodePtr,
+    OpaqueNodePtr,
 };
 use crate::raw::{InnerNode, InnerNodeCommon, match_concrete_node_ptr};
 
@@ -97,6 +98,16 @@ impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode4<K
 }
 
 impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode16<K, T, PREFIX_LEN> {
+    fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+        combine_inner_node_child_output(self.iter(), visitor)
+    }
+
+    fn visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
+        visitor.visit_inner_node(self)
+    }
+}
+
+impl<K, T, const PREFIX_LEN: usize> Visitable<K, T, PREFIX_LEN> for InnerNode32<K, T, PREFIX_LEN> {
     fn super_visit_with<V: Visitor<K, T, PREFIX_LEN>>(&self, visitor: &mut V) -> V::Output {
         combine_inner_node_child_output(self.iter(), visitor)
     }

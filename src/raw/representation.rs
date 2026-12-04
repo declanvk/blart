@@ -34,13 +34,15 @@ pub enum NodeType {
     /// Node that references between 2 and 4 children
     Node4 = 0b000,
     /// Node that references between 5 and 16 children
-    Node16 = 0b001, // 0b001
-    /// Node that references between 17 and 48 children
-    Node48 = 0b010, // 0b010
+    Node16 = 0b001,
+    /// Node that references between 17 and 32 children
+    Node32 = 0b010,
+    /// Node that references between 33 and 48 children
+    Node48 = 0b011,
     /// Node that references between 49 and 256 children
-    Node256 = 0b011, // 0b011
+    Node256 = 0b100,
     /// Node that contains a single value
-    Leaf = 0b100, // 0b100
+    Leaf = 0b101,
 }
 
 impl NodeType {
@@ -71,7 +73,8 @@ impl NodeType {
         match self {
             Self::Node4 => 2..=4,
             Self::Node16 => 5..=16,
-            Self::Node48 => 17..=48,
+            Self::Node32 => 17..=32,
+            Self::Node48 => 33..=48,
             Self::Node256 => 49..=256,
             Self::Leaf => 0..=0,
         }
@@ -85,7 +88,9 @@ pub enum InnerNodeType {
     Node4,
     /// Node that references between 5 and 16 children.
     Node16,
-    /// Node that references between 17 and 48 children.
+    /// Node that references between 17 and 32 children.
+    Node32,
+    /// Node that references between 33 and 48 children.
     Node48,
     /// Node that references between 49 and 256 children.
     Node256,
@@ -97,6 +102,7 @@ impl InnerNodeType {
         Some(match node_type {
             NodeType::Node4 => Self::Node4,
             NodeType::Node16 => Self::Node16,
+            NodeType::Node32 => Self::Node32,
             NodeType::Node48 => Self::Node48,
             NodeType::Node256 => Self::Node256,
             NodeType::Leaf => return None,
@@ -109,6 +115,7 @@ impl InnerNodeType {
         match self {
             Self::Node4 => NodeType::Node4,
             Self::Node16 => NodeType::Node16,
+            Self::Node32 => NodeType::Node32,
             Self::Node48 => NodeType::Node48,
             Self::Node256 => NodeType::Node256,
         }
@@ -123,7 +130,8 @@ impl InnerNodeType {
         match num_children {
             0..=4 => Self::Node4,
             5..=16 => Self::Node16,
-            17..=48 => Self::Node48,
+            17..=32 => Self::Node32,
+            33..=48 => Self::Node48,
             49..=256 => Self::Node256,
             _ => panic!("inner nodes cannot hold more than 256 children"),
         }
@@ -826,37 +834,48 @@ mod tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn node_sizes() {
-        const DEFAULT_PREFIX_LEN: usize = 10;
-        assert_eq!(mem::size_of::<Header<DEFAULT_PREFIX_LEN>>(), 16);
+        const DEFAULT_PREFIX_LEN: usize = 6;
+        // prefix_len (4 bytes) + num_children (2 bytes) + prefix (6 bytes) = 12
+        assert_eq!(mem::size_of::<Header<DEFAULT_PREFIX_LEN>>(), 12);
 
-        const EXPECTED_HEADER_SIZE: usize = DEFAULT_PREFIX_LEN.next_multiple_of(4) + 8;
-        assert_eq!(EXPECTED_HEADER_SIZE, 20);
-
+        // header: 12 bytes
         // key map: 4 * (1 byte) = 4 bytes
         // child map: 4 * (8 bytes (on 64-bit platform)) = 32
         //
-        // 4 bytes of padding are inserted after the `keys` field to align the field to
-        // an 8 byte boundary.
+        // The header and keys fill exactly 16 bytes, so no padding is needed
+        // before the child map.
         assert_eq!(
             mem::size_of::<InnerNode4<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 36
+            48
         );
+        // header: 12 bytes
         // key map: 16 * (1 byte) = 16 bytes
+        // 4 bytes of padding to align the child map to an 8 byte boundary
         // child map: 16 * (8 bytes (on 64-bit platform)) = 128
         assert_eq!(
             mem::size_of::<InnerNode16<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 140
+            160
         );
-        // key map: 256 * (1 byte) = 256 bytes
+        // header: 12 bytes
+        // key map: 32 * (1 byte) = 32 bytes
+        // 4 bytes of padding to align the child map to an 8 byte boundary
+        // child map: 32 * (8 bytes (on 64-bit platform)) = 256
+        assert_eq!(
+            mem::size_of::<InnerNode32<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
+            304
+        );
+        // header: 12 bytes + 4 bytes of padding
         // child map: 48 * (8 bytes (on 64-bit platform)) = 384
+        // key map: 256 * (1 byte) = 256 bytes
         assert_eq!(
             mem::size_of::<InnerNode48<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 636
+            656
         );
+        // header: 12 bytes + 4 bytes of padding
         // child & key map: 256 * (8 bytes (on 64-bit platform)) = 2048
         assert_eq!(
             mem::size_of::<InnerNodeDirect<Box<[u8]>, usize, DEFAULT_PREFIX_LEN>>(),
-            EXPECTED_HEADER_SIZE + 2044
+            2064
         );
 
         // Assert that pointer is expected size and has non-null optimization
@@ -896,6 +915,7 @@ mod tests {
     fn node_alignment() {
         assert_eq!(mem::align_of::<InnerNode4<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<InnerNode16<Box<[u8]>, u8, 16>>(), 8);
+        assert_eq!(mem::align_of::<InnerNode32<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<InnerNode48<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<InnerNodeDirect<Box<[u8]>, u8, 16>>(), 8);
         assert_eq!(mem::align_of::<LeafNode<Box<[u8]>, u8, 16>>(), 8);
@@ -907,6 +927,10 @@ mod tests {
         );
         assert_eq!(
             mem::align_of::<InnerNode16<Box<[u8]>, u8, 16>>(),
+            mem::align_of::<OpaqueValue>()
+        );
+        assert_eq!(
+            mem::align_of::<InnerNode32<Box<[u8]>, u8, 16>>(),
             mem::align_of::<OpaqueValue>()
         );
         assert_eq!(

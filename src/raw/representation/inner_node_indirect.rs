@@ -10,7 +10,7 @@ use core::{
 use self::index::NonMaxIndex;
 use super::Sibling;
 use crate::raw::{
-    ChildEdge, Header, InnerNode, InnerNode16, InnerNodeCommon, InnerNodeDirect, InnerNodeSorted,
+    ChildEdge, Header, InnerNode, InnerNode32, InnerNodeCommon, InnerNodeDirect, InnerNodeSorted,
     LeafNode, Node, NodeType, OpaqueNodePtr, representation::assert_valid_range_bounds,
 };
 
@@ -490,7 +490,7 @@ impl<K, V, const PREFIX_LEN: usize> Node<PREFIX_LEN> for InnerNode48<K, V, PREFI
 
 impl<K, V, const PREFIX_LEN: usize> InnerNode<PREFIX_LEN> for InnerNode48<K, V, PREFIX_LEN> {
     type GrownNode = InnerNodeDirect<K, V, PREFIX_LEN>;
-    type ShrunkNode = InnerNode16<K, V, PREFIX_LEN>;
+    type ShrunkNode = InnerNode32<K, V, PREFIX_LEN>;
 
     fn grow(&self) -> Self::GrownNode {
         self.into()
@@ -617,10 +617,10 @@ mod tests {
     }
 
     #[test]
-    #[should_panic = "Cannot shrink a InnerNodeIndirect when it has more than 16 children. \
-                      Currently has [17] children."]
+    #[should_panic = "Cannot shrink a InnerNodeIndirect when it has more than 32 children. \
+                      Currently has [33] children."]
     fn shrink_too_many_children_panic() {
-        inner_node_shrink_test::<16, InnerNode48<Box<[u8]>, (), 16>>(17);
+        inner_node_shrink_test::<16, InnerNode48<Box<[u8]>, (), 16>>(33);
     }
 
     #[test]
