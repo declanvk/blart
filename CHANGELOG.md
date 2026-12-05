@@ -17,18 +17,22 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Changed
  - Update MSRV to `1.90`, then bumped to `1.100`.
  - Update crate edition to 2024.
- - Within the visitor module, replaced some uses of `NodeType` (which is now private) with a new enum that only contains variants for inner node kinds called `InnerNodeKind`.
+ - Within the visitor module, replaced some uses of `NodeType` (which is now private) with a new enum that only contains variants for inner node kinds called `InnerNodeType`.
  - Optimized the `TreeMap::split_off` function so that now it splits "in place", instead of creating a whole new tree and removing the necessary entries from the old tree. This is much faster, using about 96-98% fewer instructions in the project's benchmarks.
  - `TreeMap::{insert, entry}` may now panic if the key type's `AsBytes` implementation is not deterministic.
+ - WIP: If a node allocation fails, the tree now calls `alloc::alloc::handle_alloc_error` instead of panicking. When linked against `std` this aborts the process rather than unwinding.
+ - WIP: Custom allocators (`TreeMap::new_in`, `TreeSet::new_in`, etc.) now work on stable Rust without any feature flag, using `core::alloc::Allocator`. The `nightly` feature is no longer needed for custom allocator support.
 
 ### Removed
  - Removed the unsound `OrderedBytes` implementations for `Path` and `PathBuf`.
  - Made the `Visitor`, `Visitable`, and `TreeStatsCollector::collect_ptr` items all private.
- - The `raw` module is now private by default, but `OpaqueNodePtr` is publically exported. You can enable the `_internal` crate feature to re-pub `raw`.
+ - The `raw` module is now private by default, but `OpaqueNodePtr` is publicly exported. You can enable the `_internal` crate feature to re-pub `raw`.
  - Removed `allocator-api2` feature and switched to using the (now stable!!!) `core::alloc::Allocator`.
 
 ### Fixed
- - Fixed undefined behavior that a non-determinisitic `AsBytes` implementation could trigger from safe code in `TreeMap::{insert, entry, fuzzy, extract_if}`.
+ - Fixed undefined behavior that a non-deterministic `AsBytes` implementation could trigger from safe code in `TreeMap::{insert, entry, fuzzy, extract_if}`.
+ - Clonging a `TreeMap` or `TreeSet` no longer leaks memory is a key or value's `Clone` implementation panics partway through.
+ - Panicking `AsBytes` implementation no longer corrupt the tree or leak memory on the insert path.
 
 ## [0.6.0] - 2026-09-21
 
