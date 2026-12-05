@@ -1,0 +1,9 @@
+(function() {
+    const implementors = Object.fromEntries([["blart",[["impl&lt;K, V, const PREFIX_LEN: <a class=\"primitive\" href=\"https://doc.rust-lang.org/nightly/std/primitive.usize.html\">usize</a>&gt; <a class=\"trait\" href=\"https://doc.rust-lang.org/nightly/core/iter/traits/collect/trait.FromIterator.html\" title=\"trait core::iter::traits::collect::FromIterator\">FromIterator</a>&lt;<a class=\"primitive\" href=\"https://doc.rust-lang.org/nightly/std/primitive.tuple.html\">(K, V)</a>&gt; for <a class=\"struct\" href=\"blart/map/struct.TreeMap.html\" title=\"struct blart::map::TreeMap\">TreeMap</a>&lt;K, V, PREFIX_LEN&gt;<div class=\"where\">where\n    K: <a class=\"trait\" href=\"blart/trait.NoPrefixesBytes.html\" title=\"trait blart::NoPrefixesBytes\">NoPrefixesBytes</a>,</div>",0],["impl&lt;K, const PREFIX_LEN: <a class=\"primitive\" href=\"https://doc.rust-lang.org/nightly/std/primitive.usize.html\">usize</a>&gt; <a class=\"trait\" href=\"https://doc.rust-lang.org/nightly/core/iter/traits/collect/trait.FromIterator.html\" title=\"trait core::iter::traits::collect::FromIterator\">FromIterator</a>&lt;K&gt; for <a class=\"struct\" href=\"blart/set/struct.TreeSet.html\" title=\"struct blart::set::TreeSet\">TreeSet</a>&lt;K, PREFIX_LEN&gt;<div class=\"where\">where\n    K: <a class=\"trait\" href=\"blart/trait.NoPrefixesBytes.html\" title=\"trait blart::NoPrefixesBytes\">NoPrefixesBytes</a>,</div>",0]]]]);
+    if (window.register_implementors) {
+        window.register_implementors(implementors);
+    } else {
+        window.pending_implementors = implementors;
+    }
+})()
+//{"start":59,"fragment_lengths":[1375]}
