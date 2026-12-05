@@ -209,7 +209,7 @@ fn bulk_insert_setup<K: AsBytes + Clone, V: Clone>(
             self.0.as_bytes()
         }
     }
-    unsafe impl<T> NoPrefixesBytes for TransparentNoPrefixesBytes<T> where T: AsBytes {}
+    impl<T> NoPrefixesBytes for TransparentNoPrefixesBytes<T> where T: AsBytes {}
 
     let mut entries: Vec<(K, V)> = tree.clone().into_iter().collect();
 

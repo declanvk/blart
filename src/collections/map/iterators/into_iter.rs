@@ -418,8 +418,8 @@ mod tests {
         }
     }
 
-    unsafe impl<T: NoPrefixesBytes> NoPrefixesBytes for DropCounter<T> {}
-    unsafe impl<T: OrderedBytes + Ord> OrderedBytes for DropCounter<T> {}
+    impl<T: NoPrefixesBytes> NoPrefixesBytes for DropCounter<T> {}
+    impl<T: OrderedBytes + Ord> OrderedBytes for DropCounter<T> {}
 
     fn setup_will_deallocate_unconsumed_iter_values(
         drop_counter: &Arc<AtomicUsize>,

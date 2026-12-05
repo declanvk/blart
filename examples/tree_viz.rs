@@ -81,8 +81,8 @@ impl AsBytes for DisplayWrapper {
     }
 }
 
-// SAFETY: We can impl `NoPrefixesBytes` since `CString` also implements that
-unsafe impl NoPrefixesBytes for DisplayWrapper where CString: NoPrefixesBytes {}
+// We can impl `NoPrefixesBytes` since `CString` also implements that
+impl NoPrefixesBytes for DisplayWrapper where CString: NoPrefixesBytes {}
 
 fn write_tree(
     output: &mut dyn Write,

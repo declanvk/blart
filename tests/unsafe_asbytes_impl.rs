@@ -205,8 +205,8 @@ impl AsBytes for FixedLenFlip {
     }
 }
 
-// SAFETY: Every value of `as_bytes` is exactly 4 bytes long
-unsafe impl NoPrefixesBytes for FixedLenFlip {}
+// Every value of `as_bytes` is exactly 4 bytes long
+impl NoPrefixesBytes for FixedLenFlip {}
 
 /// Build a tree whose root has children `0 -> A` and `1 -> B`, then change A's bytes so the
 /// search for `[0, 0, 0, 0]` reaches A and sees matching bytes from depth 1 onwards. The insert

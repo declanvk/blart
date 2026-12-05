@@ -20,8 +20,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
  - Within the visitor module, replaced some uses of `NodeType` (which is now private) with a new enum that only contains variants for inner node kinds called `InnerNodeType`.
  - Optimized the `TreeMap::split_off` function so that now it splits "in place", instead of creating a whole new tree and removing the necessary entries from the old tree. This is much faster, using about 96-98% fewer instructions in the project's benchmarks.
  - `TreeMap::{insert, entry}` may now panic if the key type's `AsBytes` implementation is not deterministic.
- - WIP: If a node allocation fails, the tree now calls `alloc::alloc::handle_alloc_error` instead of panicking. When linked against `std` this aborts the process rather than unwinding.
- - WIP: Custom allocators (`TreeMap::new_in`, `TreeSet::new_in`, etc.) now work on stable Rust without any feature flag, using `core::alloc::Allocator`. The `nightly` feature is no longer needed for custom allocator support.
+ - If node allocation fails, the library calls `alloc::alloc::handle_alloc_error` which may abort or panic, depending on whether the library is linked against `std` or not. Previously it always panicked.
+ - Custom allocators now work on stable Rust (MSRV greater than `1.100`) without any feature flag and the `nightly` feature flag is no longer required for this purpose.
+ - `NoPrefixesBytes` and `OrderedBytes` are now safe traits, since no unsafe code relies on their correct implementation. However, an incorrect implementation is still a logic error and may return incorrect results.
 
 ### Removed
  - Removed the unsound `OrderedBytes` implementations for `Path` and `PathBuf`.

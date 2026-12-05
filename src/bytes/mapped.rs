@@ -223,15 +223,15 @@ macro_rules! impl_ordered_bytes_ints {
                 }
             }
 
-            // SAFETY: Unsigned integers will have no byte prefixes when converted to their big endian
+            // Unsigned integers will have no byte prefixes when converted to their big endian
             // representation, also the byte number of bytes used is constant for all values of the type
-            unsafe impl NoPrefixesBytes for Mapped<ToUBE, $unsigned> {}
+            impl NoPrefixesBytes for Mapped<ToUBE, $unsigned> {}
 
             impl_ord_for_mapped!(ToUBE, $unsigned);
 
-            // SAFETY: The big endian representation of unsigned integers is lexicographically ordered
+            // The big endian representation of unsigned integers is lexicographically ordered
             // and matches the natural ordering of the integer type
-            unsafe impl OrderedBytes for Mapped<ToUBE, $unsigned> {}
+            impl OrderedBytes for Mapped<ToUBE, $unsigned> {}
 
             impl BytesMapping<$signed> for ToIBE {
                 type Bytes = [u8; core::mem::size_of::<$unsigned>()];
@@ -247,18 +247,18 @@ macro_rules! impl_ordered_bytes_ints {
                 }
             }
 
-            // SAFETY: ToIBE converts the transforms the signed integers, then converts them to the
+            // ToIBE converts the transforms the signed integers, then converts them to the
             // big endian byte representation, which is the same number of bytes for all values of the
             // type, thus there can be no prefixes
-            unsafe impl NoPrefixesBytes for Mapped<ToIBE, $signed> {}
+            impl NoPrefixesBytes for Mapped<ToIBE, $signed> {}
 
             impl_ord_for_mapped!(ToIBE, $signed);
 
-            // SAFETY: The transformation that ToIBE does to the signed values converts them to unsigned
+            // The transformation that ToIBE does to the signed values converts them to unsigned
             // equivalents in a way that preserves the overall ordering of the type. The conversion from
             // uint to big endian bytes also preserves order, so that the lexicographic ordering of the bytes
             // matches the original ordering of the signed values.
-            unsafe impl OrderedBytes for Mapped<ToIBE, $signed> {}
+            impl OrderedBytes for Mapped<ToIBE, $signed> {}
         )*
     };
 }
@@ -272,7 +272,7 @@ impl_ordered_bytes_ints!(
     [usize, isize]
 );
 
-/// # Safety
+/// # Requirements
 ///
 /// 1. This macro must only be used with types `$elem` where `size_of::<$elem> == <$elem as
 ///    AsBytes>::as_bytes(&instance).len()`. The types must also be fixed size, so all instance of
@@ -287,7 +287,7 @@ impl_ordered_bytes_ints!(
 /// 3. `$elem` must also implement
 ///
 /// ```ignore
-/// unsafe impl OrderedBytes for Mapped<$mapping, $elem> {}
+/// impl OrderedBytes for Mapped<$mapping, $elem> {}
 /// ```
 macro_rules! impl_ordered_bytes_ints_arrays {
     ($([$mapping:ty => $($elem:ty),+]),*) => {
@@ -328,13 +328,13 @@ macro_rules! impl_ordered_bytes_ints_arrays {
             }
         }
 
-        // SAFETY: Covered by safety condition on macro, the array is a concatenation of
+        // Covered by the macro requirements, the array is a concatenation of
         // fixed size inputs
-        unsafe impl<const N: usize> NoPrefixesBytes for Mapped<$mapping, [$elem; N]> {}
+        impl<const N: usize> NoPrefixesBytes for Mapped<$mapping, [$elem; N]> {}
 
-        // SAFETY: Covered by safety conditions on macro, the array is ordered because the
+        // Covered by the macro requirements, the array is ordered because the
         // concatenation of ordered bytes is ordered
-        unsafe impl<const N: usize> OrderedBytes for Mapped<$mapping, [$elem; N]> {}
+        impl<const N: usize> OrderedBytes for Mapped<$mapping, [$elem; N]> {}
 
         impl_ord_for_mapped!(const N: usize => $mapping, [$elem; N]);
     };
@@ -366,15 +366,15 @@ macro_rules! impl_ordered_bytes_ints_arrays {
             }
         }
 
-        // SAFETY: Covered by safety conditions on macro, the array is ordered because the
+        // Covered by the macro requirements, the array is ordered because the
         // concatenation of ordered bytes is ordered
-        unsafe impl OrderedBytes for Mapped<$mapping, $domain> {}
+        impl OrderedBytes for Mapped<$mapping, $domain> {}
 
         impl_ord_for_mapped!($mapping, $domain);
     };
 }
 
-// SAFETY: All integer type fulfill requirements
+// All integer types fulfill the macro requirements
 impl_ordered_bytes_ints_arrays!(
     [ToUBE => u8, u16, u32, u64, u128, usize],
     [ToIBE => i8, i16, i32, i64, i128, isize]
@@ -396,15 +396,15 @@ macro_rules! impl_ordered_bytes_nonzero_ints {
                 }
             }
 
-            // SAFETY: The safety of the NonZero* version of the unsigned integer is the same as it
+            // The safety of the NonZero* version of the unsigned integer is the same as it
             // is for non-NonZero* variant
-            unsafe impl NoPrefixesBytes for Mapped<ToUBE, $nonzero_unsigned> {}
+            impl NoPrefixesBytes for Mapped<ToUBE, $nonzero_unsigned> {}
 
             impl_ord_for_mapped!(ToUBE, $nonzero_unsigned);
 
-            // SAFETY: The safety of the NonZero* version of the unsigned integer is the same as it
+            // The safety of the NonZero* version of the unsigned integer is the same as it
             // is for non-NonZero* variant
-            unsafe impl OrderedBytes for Mapped<ToUBE, $nonzero_unsigned> {}
+            impl OrderedBytes for Mapped<ToUBE, $nonzero_unsigned> {}
 
             impl BytesMapping<$nonzero_signed> for ToIBE {
                 type Bytes = [u8; core::mem::size_of::<$unsigned>()];
@@ -422,13 +422,13 @@ macro_rules! impl_ordered_bytes_nonzero_ints {
                 }
             }
 
-            // SAFETY: This impl is safe for the same reasons as the non-NonZero* impl is
-            unsafe impl NoPrefixesBytes for Mapped<ToIBE, $nonzero_signed> {}
+            // This impl is safe for the same reasons as the non-NonZero* impl is
+            impl NoPrefixesBytes for Mapped<ToIBE, $nonzero_signed> {}
 
             impl_ord_for_mapped!(ToIBE, $nonzero_signed);
 
-            // SAFETY: This impl is safe for the same reasons as the non-NonZero* impl is
-            unsafe impl OrderedBytes for Mapped<ToIBE, $nonzero_signed> {}
+            // This impl is safe for the same reasons as the non-NonZero* impl is
+            impl OrderedBytes for Mapped<ToIBE, $nonzero_signed> {}
         )*
     };
 }
@@ -442,7 +442,7 @@ impl_ordered_bytes_nonzero_ints!(
     [NonZeroUsize; usize, NonZeroIsize; isize]
 );
 
-// SAFETY: All non-zero integer type fulfill requirements
+// All non-zero integer types fulfill the macro requirements
 impl_ordered_bytes_ints_arrays!(
     [ToUBE => NonZeroU8, NonZeroU16, NonZeroU32, NonZeroU64, NonZeroU128, NonZeroUsize],
     [ToIBE => NonZeroI8, NonZeroI16, NonZeroI32, NonZeroI64, NonZeroI128, NonZeroIsize]
@@ -467,15 +467,15 @@ impl BytesMapping<Ipv4Addr> for ToOctets {
     }
 }
 
-// SAFETY: The ToOctets mapping will always produce byte arrays of length 4 for
+// The ToOctets mapping will always produce byte arrays of length 4 for
 // all Ipv4Addr values. Thus there can be no prefixes
-unsafe impl NoPrefixesBytes for Mapped<ToOctets, Ipv4Addr> {}
+impl NoPrefixesBytes for Mapped<ToOctets, Ipv4Addr> {}
 
 impl_ord_for_mapped!(ToOctets, Ipv4Addr);
 
-// SAFETY: The ordering of the Ipv4Addr is already defined using the octet bytes
+// The ordering of the Ipv4Addr is already defined using the octet bytes
 // see https://doc.rust-lang.org/1.69.0/src/core/net/ip_addr.rs.html#1066
-unsafe impl OrderedBytes for Mapped<ToOctets, Ipv4Addr> {}
+impl OrderedBytes for Mapped<ToOctets, Ipv4Addr> {}
 
 impl BytesMapping<Ipv6Addr> for ToOctets {
     type Bytes = [u8; 16];
@@ -489,15 +489,15 @@ impl BytesMapping<Ipv6Addr> for ToOctets {
     }
 }
 
-// SAFETY: The ToOctets mapping will always produce byte arrays of length 16 for
+// The ToOctets mapping will always produce byte arrays of length 16 for
 // all Ipv6Addr values. THus there can be no prefixes
-unsafe impl NoPrefixesBytes for Mapped<ToOctets, Ipv6Addr> {}
+impl NoPrefixesBytes for Mapped<ToOctets, Ipv6Addr> {}
 
 impl_ord_for_mapped!(ToOctets, Ipv6Addr);
 
-// SAFETY: The ordering of the Ipv6Addr is already defined using the octet bytes
+// The ordering of the Ipv6Addr is already defined using the octet bytes
 // see https://doc.rust-lang.org/1.69.0/src/core/net/ip_addr.rs.html#1908
-unsafe impl OrderedBytes for Mapped<ToOctets, Ipv6Addr> {}
+impl OrderedBytes for Mapped<ToOctets, Ipv6Addr> {}
 
 /// This type implements a [`BytesMapping`] for tuples of types, concatenating
 /// their byte representations together.
@@ -608,9 +608,9 @@ macro_rules! as_bytes_for_tuples {
                     }
                 }
 
-                // SAFETY: This is safe because all the component bytes are fixed length,
+                // This is safe because all the component bytes are fixed length,
                 // meaning all the full bytes mapping have the same length
-                unsafe impl<
+                impl<
                     $(
                         // The input type
                         $ty,
@@ -682,9 +682,9 @@ macro_rules! as_bytes_for_tuples {
                     }
                 }
 
-                // SAFETY: When all components bytes are the same length, comparing the entire
+                // When all components bytes are the same length, comparing the entire
                 // bytestrings is the same as comparing the elements in order
-                unsafe impl<
+                impl<
                     $(
                         // The input type
                         $ty,
