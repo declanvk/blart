@@ -16,6 +16,7 @@ exclude = [
     "rustfmt.toml",
     "examples/example-data/",
     ".github/",
+    ".cargo/",
     "benches/data/",
     "release.toml",
 ]
