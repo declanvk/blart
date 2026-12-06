@@ -3,8 +3,9 @@
 [![Crates.io][crates-badge]][crates-url]
 [![Docs.rs][docs-badge]][docs-url]
 
-BLART is an implementation of an adaptive radix tree, used as backing for map and set data structures. Adaptive radix
-trees offer great space efficiency and performance on keys that decompose into byte strings.
+BLART is an implementation of an adaptive radix tree, used as backing for map
+and set data structures. Adaptive radix trees offer great space efficiency and
+performance on keys that decompose into byte strings.
 
 [crates-badge]: https://img.shields.io/crates/v/blart
 [crates-url]: https://crates.io/crates/blart
@@ -13,7 +14,8 @@ trees offer great space efficiency and performance on keys that decompose into b
 
 ## Example
 
-Here is an example of using the `TreeMap` type (blatantly stolen from [the standard library][stdlib-example-1]):
+Here is an example of using the `TreeMap` type (blatantly stolen from
+[the standard library][stdlib-example-1]):
 
 ```rust
 use blart::TreeMap;
@@ -67,13 +69,18 @@ for (movie, review) in &movie_reviews {
 
 ### Miri
 
-Currently we're using some specific crates (`sptr` and in the future back to `core::ptr::*`) to ensure that we're compatible with [Strict Provenance][sp-issue]. The following `MIRIFLAGS` setup should enable checking to make sure that we're compatible.
+Currently we're using some specific crates (`sptr` and in the future back to
+`core::ptr::*`) to ensure that we're compatible with
+[Strict Provenance][sp-issue]. The following `MIRIFLAGS` setup should enable
+checking to make sure that we're compatible.
 
 ```bash
 MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-symbolic-alignment-check" cargo +nightly miri test
 ```
 
-I think this is useful because we're doing some pointer times with our tagged pointers implementation, mutating the contents of the pointer to store bits of data.
+I think this is useful because we're doing some pointer times with our tagged
+pointers implementation, mutating the contents of the pointer to store bits of
+data.
 
 [sp-issue]: https://github.com/rust-lang/rust/issues/95228
 
@@ -88,7 +95,10 @@ cargo +nightly fuzz run -j 8 -s address tree_map_api -- -max_len=32768 -max_tota
 cargo +nightly fuzz run -j 8 -s address adversarial_as_bytes -- -max_len=32768 -max_total_time=3600 && cargo +nightly fuzz cmin adversarial_as_bytes
 ```
 
-This will run the fuzzer for a total of 3600 seconds (1 hour), using 8 jobs (half of the total number of cores on my dev box), and using the address sanitizer. The `cmin` command is used to compact the corpus after generating new entries.
+This will run the fuzzer for a total of 3600 seconds (1 hour), using 8 jobs
+(half of the total number of cores on my dev box), and using the address
+sanitizer. The `cmin` command is used to compact the corpus after generating new
+entries.
 
 ### Coverage
 
@@ -109,7 +119,8 @@ TARGET_TRIPLE="$(rustc --print host-tuple)"
   "target/${TARGET_TRIPLE}/coverage/${TARGET_TRIPLE}/release/tree_map_api" > cov.html
 ```
 
-View the `cov.html` in the browser. To see a summary of coverage, broken down by file:
+View the `cov.html` in the browser. To see a summary of coverage, broken down by
+file:
 
 ```bash
 TARGET_TRIPLE="$(rustc --print host-tuple)"
@@ -136,17 +147,21 @@ cargo bench --bench <bench_name>
 ```
 
 If you get a "Permission denied" error, update perf_event_paranoid:
+
 ```bash
 sudo sh -c 'echo 1 >/proc/sys/kernel/perf_event_paranoid'
 ```
-For further details please take a look at the following [link][superuser-run-perf].
+
+For further details please take a look at the following
+[link on superuser forum][superuser-run-perf].
 
 [cargo-criterion]: https://github.com/bheisler/cargo-criterion
 [superuser-run-perf]: https://superuser.com/questions/980632/run-perf-without-root-rights
 
 ## Profiling
 
-I use a somewhat realistic benchmark: counting words in a text file. To get started, download a text file like:
+I use a somewhat realistic benchmark: counting words in a text file. To get
+started, download a text file like:
 
 ```bash
 curl -o profiling-data/Ulysses.txt https://www.gutenberg.org/cache/epub/4300/pg4300.txt
@@ -166,10 +181,11 @@ samply record ./target/profiling/examples/count_words blart profiling-data/book-
 
 ## Mutation Testing
 
-> cargo-mutants helps you improve your program's quality by finding places where bugs could be inserted without causing any tests to fail.
+> cargo-mutants helps you improve your program's quality by finding places where
+> bugs could be inserted without causing any tests to fail.
 
- - https://github.com/sourcefrog/cargo-mutants
- - https://mutants.rs/
+- <https://github.com/sourcefrog/cargo-mutants>
+- <https://mutants.rs/>
 
 To get the initial list of failed mutants, run:
 
@@ -177,7 +193,8 @@ To get the initial list of failed mutants, run:
 cargo mutants
 ```
 
-To iterate on an existing `mutants.out` directory, update the code with more tests and run:
+To iterate on an existing `mutants.out` directory, update the code with more
+tests and run:
 
 ```bash
 cargo mutants --iterate
@@ -189,7 +206,8 @@ If you want to run mutants for a specific file, use:
 cargo mutants -f example.rs
 ```
 
-If you have `cargo-nextest` installed, you can add `--test-tool=nextest` to the CLI invocations.
+If you have `cargo-nextest` installed, you can add `--test-tool=nextest` to the
+CLI invocations.
 
 To get the current list of mutants:
 
@@ -203,10 +221,10 @@ The `sort` call is useful to group files together.
 
 Licensed under either of
 
-- Apache License, Version 2.0
-  ([LICENSE-APACHE](LICENSE-APACHE) or http://www.apache.org/licenses/LICENSE-2.0)
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <http://www.apache.org/licenses/LICENSE-2.0>)
 - MIT license
-  ([LICENSE-MIT](LICENSE-MIT) or http://opensource.org/licenses/MIT)
+  ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
 
 at your option.
 
