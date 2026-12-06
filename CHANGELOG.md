@@ -56,7 +56,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - Fixed undefined behavior that a non-deterministic `AsBytes` implementation
   could trigger from safe code in `TreeMap::{insert, entry, fuzzy, extract_if}`.
-- Clonging a `TreeMap` or `TreeSet` no longer leaks memory is a key or value's
+- Cloning a `TreeMap` or `TreeSet` no longer leaks memory if a key or value's
   `Clone` implementation panics partway through.
 - Panicking `AsBytes` implementations no longer corrupt the tree or leak memory
   on the insert path.
@@ -108,7 +108,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
-- `TreeMap::prefix` iterator was broken (see [issue 66]) because a refactor
+- `TreeMap::prefix` iterator was broken (see the [issue 66]) because a refactor
   stopped distinguishing between different cases of inner nodes matching or not
   matching the prefix.
 
@@ -153,7 +153,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Added
 
 - Added `TreeMap::{range, range_mut}` iterators. These iterators allow for
-  querying sub-sections of the trie, using the natural keys as bounds and even
+  querying subsections of the trie, using the natural keys as bounds and even
   the Rust range syntax.
 
 ### Changed
@@ -188,7 +188,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 The 0.2.0 has been entirely (99%) contributed by @Gab-Menezes, thank you for all
 the new features!
 
-Some of the most exciting work they did was to re-implement much of the inner
+Some of the most exciting work they did was to reimplement much of the inner
 node lookups using SIMD-accelerated searches! The `nightly` feature turns on
 these optimizations using the new `std::simd` modules. The optimization here
 also include tactical use of the `likely`, `unlikely`, and `assume` hints to
@@ -209,7 +209,7 @@ bytes, which removes the allocation, and overall reduces the memory used.
 - Added `TreeMap::prefix*` iterator APIs which iterate over keys whose prefix is
   equal to a given argument
 - The `ConcatTuple` type been added so that users can quickly construct a
-  `BytesMapping` for a collection of heterogenous types that individually
+  `BytesMapping` for a collection of heterogeneous types that individually
   implement `BytesMapping`. The `ConcatTuple` uses a little bit of type-level
   mapping, so the generated docs are not the cleanest.
 - Implement `BytesMapping` for a restricted set of integer arrays and integer
@@ -222,7 +222,7 @@ bytes, which removes the allocation, and overall reduces the memory used.
 - Added new `const PREFIX_LEN: usize` const generic to the `TreeMap` type, with
   a default value of `16`. This type controls the number of bytes used in each
   inner node header for storing compressed prefixes. More bytes means storing
-  longer prefixes without without falling back to the implicit prefix, which
+  longer prefixes without falling back to the implicit prefix, which
   makes some insertion cases slower. Less bytes means less overall memory usage,
   and could possibly speed-up lookups.
   - This type parameter was added to a lot of other places as well, other
@@ -238,7 +238,7 @@ bytes, which removes the allocation, and overall reduces the memory used.
 ### Removed
 
 - Removed implementation of `OrderedBytes` on
-  `[{bool,char,NonZero<*>,i/u-integers}]`. This was replace in favour of
+  `[{bool,char,NonZero<*>,i/u-integers}]`. This was replaced in favor of
   restricted implementations on `Vec<T>` or `Box<[T]>` instead.
 - Removed the unimplemented `DrainFilter` and some other iterator types that
   were just stub implementations.
@@ -281,7 +281,7 @@ The crate is tested several ways:
 
 - Fuzz tests running separately on the node-level interface and the map-level
   interface
-- The Github Actions CI runs `miri` on the unit test suite
+- The GitHub Actions CI runs `miri` on the unit test suite
 - There are tests using `dhat-rs` that assert on the maximum heap usage of the
   tree, and unit tests for the sizes of the different node types.
 

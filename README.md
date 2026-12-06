@@ -146,7 +146,7 @@ or
 cargo bench --bench <bench_name>
 ```
 
-If you get a "Permission denied" error, update perf_event_paranoid:
+If you get a "Permission denied" error, update `perf_event_paranoid`:
 
 ```bash
 sudo sh -c 'echo 1 >/proc/sys/kernel/perf_event_paranoid'
@@ -193,7 +193,7 @@ To get the initial list of failed mutants, run:
 cargo mutants
 ```
 
-To iterate on an existing `mutants.out` directory, update the code with more
+To iterate on existing `mutants.out` directory, update the code with more
 tests and run:
 
 ```bash
