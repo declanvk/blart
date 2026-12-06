@@ -47,19 +47,23 @@ pub trait AsBytes {
 /// This trait is used to mark types which have a byte representation which is
 /// guaranteed to not be a prefix of any other value of the same type.
 ///
-/// # Safety
-///  - This trait can only be implemented if the above condition holds.
-// TODO: Convert this to a safe trait in the next breaking release, no `unsafe` code relies on it
-pub unsafe trait NoPrefixesBytes: AsBytes {}
+/// # Correctness
+///
+/// It is a logic error to implement this trait for a type where the byte representation of one
+/// value can be a prefix of another value's byte representation. [`TreeMap`][crate::TreeMap] and
+/// [`TreeSet`][crate::TreeSet] rely on this property for correctness, but not soundness.
+pub trait NoPrefixesBytes: AsBytes {}
 
 /// This trait is used to mark types where the lexicographic ordering of their
 /// byte representation (as output by [`AsBytes::as_bytes`]) matches their
 /// normal ordering (as determined by [`Ord`]).
 ///
-/// # Safety
-///  - This trait can only be implemented if the above condition holds.
-// TODO: Convert this to a safe trait in the next breaking release, no `unsafe` code relies on it
-pub unsafe trait OrderedBytes: AsBytes + Ord {}
+/// # Correctness
+///
+/// It is a logic error to implement this trait for a type where the lexicographic ordering of the
+/// byte representation does not match the [`Ord`] implementation. [`TreeMap`][crate::TreeMap] and
+/// [`TreeSet`][crate::TreeSet] rely on this property for correctness, but not soundness.
+pub trait OrderedBytes: AsBytes + Ord {}
 
 macro_rules! as_bytes_for_integer_like_types {
     ($($type:ty),*) => {
@@ -70,10 +74,10 @@ macro_rules! as_bytes_for_integer_like_types {
                 }
             }
 
-            // SAFETY: This trait is safe to implement because all the byte
+            // The trait requirements hold because all the byte
             // representations for this type have the same length, ensuring there
             // can't be any prefixes
-            unsafe impl NoPrefixesBytes for $type {}
+            impl NoPrefixesBytes for $type {}
 
             impl AsBytes for [$type] {
                 fn as_bytes(&self) -> &[u8] {
@@ -119,9 +123,9 @@ as_bytes_for_integer_like_types!(
     NonZeroIsize
 );
 
-/// SAFETY: Since `u8` is a single byte, there are no concerns about endian
+/// Since `u8` is a single byte, there are no concerns about endian
 /// ordering
-unsafe impl OrderedBytes for u8 {}
+impl OrderedBytes for u8 {}
 
 macro_rules! as_bytes_for_integer_arrays {
     ($($type:ty),*) => {
@@ -132,26 +136,26 @@ macro_rules! as_bytes_for_integer_arrays {
                 }
             }
 
-            // SAFETY: This trait is safe to implement because all the byte
+            // The trait requirements hold because all the byte
             // representations for this type have the same length, ensuring there
             // can't be any prefixes
-            unsafe impl<const N: usize> NoPrefixesBytes for [$type; N] {}
+            impl<const N: usize> NoPrefixesBytes for [$type; N] {}
         )*
     };
 }
 
 as_bytes_for_integer_arrays!(u8, i8, u16, i16, u32, i32, u64, i64, u128, i128);
 
-/// SAFETY: The lexicographic ordering of `[u8; N]` converted to bytes is the
+/// The lexicographic ordering of `[u8; N]` converted to bytes is the
 /// same as its normal representation.
-unsafe impl<const N: usize> OrderedBytes for [u8; N] {}
+impl<const N: usize> OrderedBytes for [u8; N] {}
 
-/// SAFETY: The lexicographic ordering of `[u8; N]` converted to bytes is the
+/// The lexicographic ordering of `[u8; N]` converted to bytes is the
 /// same as its normal representation.
-unsafe impl OrderedBytes for [u8] {}
+impl OrderedBytes for [u8] {}
 
-/// SAFETY: Same reasoning as the `OrderedBytes for [u8]`
-unsafe impl OrderedBytes for Vec<u8> {}
+/// Same reasoning as the `OrderedBytes for [u8]`
+impl OrderedBytes for Vec<u8> {}
 
 impl AsBytes for str {
     fn as_bytes(&self) -> &[u8] {
@@ -159,9 +163,9 @@ impl AsBytes for str {
     }
 }
 
-// SAFETY: This trait is safe to implement because the lexicographic
+// The trait requirements hold because the lexicographic
 // ordering of bytes and `Ord` implementation are the same
-unsafe impl OrderedBytes for str {}
+impl OrderedBytes for str {}
 
 impl AsBytes for String {
     fn as_bytes(&self) -> &[u8] {
@@ -169,9 +173,9 @@ impl AsBytes for String {
     }
 }
 
-// SAFETY: This trait is safe to implement because the lexicographic
+// The trait requirements hold because the lexicographic
 // ordering of bytes and `Ord` implementation are the same
-unsafe impl OrderedBytes for String {}
+impl OrderedBytes for String {}
 
 impl AsBytes for CStr {
     fn as_bytes(&self) -> &[u8] {
@@ -179,14 +183,14 @@ impl AsBytes for CStr {
     }
 }
 
-// SAFETY: The `as_bytes` implementation for `CStr` is guaranteed to always have
+// The `as_bytes` implementation for `CStr` is guaranteed to always have
 // a '\0' byte at the end, that is not present anywhere else in the string. This
 // ensures there will never be a prefix value
-unsafe impl NoPrefixesBytes for CStr {}
+impl NoPrefixesBytes for CStr {}
 
-// SAFETY: This trait is safe to implement because the lexicographic
+// The trait requirements hold because the lexicographic
 // ordering of bytes and `Ord` implementation are the same
-unsafe impl OrderedBytes for CStr {}
+impl OrderedBytes for CStr {}
 
 impl AsBytes for CString {
     fn as_bytes(&self) -> &[u8] {
@@ -194,14 +198,14 @@ impl AsBytes for CString {
     }
 }
 
-// SAFETY: The `as_bytes` implementation for `CStr` is guaranteed to always have
+// The `as_bytes` implementation for `CStr` is guaranteed to always have
 // a '\0' byte at the end, that is not present anywhere else in the string. This
 // ensures there will never be a prefix value
-unsafe impl NoPrefixesBytes for CString {}
+impl NoPrefixesBytes for CString {}
 
-// SAFETY: This trait is safe to implement because the lexicographic
+// The trait requirements hold because the lexicographic
 // ordering of bytes and `Ord` implementation are the same
-unsafe impl OrderedBytes for CString {}
+impl OrderedBytes for CString {}
 
 #[cfg(unix)]
 #[cfg(feature = "std")]
@@ -243,17 +247,17 @@ impl AsBytes for OsString {
     }
 }
 
-// SAFETY: This trait is safe to implement because the lexicographic
+// The lexicographic
 // ordering of bytes and `Ord` implementation are the same
 #[cfg(any(unix, target_os = "wasi"))]
 #[cfg(feature = "std")]
-unsafe impl OrderedBytes for OsStr {}
+impl OrderedBytes for OsStr {}
 
-// SAFETY: This trait is safe to implement because the lexicographic
+// The lexicographic
 // ordering of bytes and `Ord` implementation are the same
 #[cfg(any(unix, target_os = "wasi"))]
 #[cfg(feature = "std")]
-unsafe impl OrderedBytes for OsString {}
+impl OrderedBytes for OsString {}
 
 #[cfg(any(unix, target_os = "wasi"))]
 #[cfg(feature = "std")]
@@ -283,20 +287,20 @@ where
     }
 }
 
-// SAFETY: This trait is safe to implement because the underlying owned/borrowed
+// The trait requirements hold because the underlying owned/borrowed
 // type is already implements `OrderedBytes`, and the `Ord` impl works the same
 // way
-unsafe impl<'a, B> OrderedBytes for Cow<'a, B>
+impl<'a, B> OrderedBytes for Cow<'a, B>
 where
     B: OrderedBytes + 'a + ToOwned + ?Sized,
     Cow<'a, B>: AsBytes,
 {
 }
 
-// SAFETY: This trait is safe to implement because the underlying owned/borrowed
+// The trait requirements hold because the underlying owned/borrowed
 // type is already implements `NoPrefixesBytes`, and the wrapper type would not
 // change that property
-unsafe impl<'a, B> NoPrefixesBytes for Cow<'a, B>
+impl<'a, B> NoPrefixesBytes for Cow<'a, B>
 where
     B: NoPrefixesBytes + ToOwned + ?Sized,
     Cow<'a, B>: AsBytes,
@@ -312,15 +316,15 @@ where
     }
 }
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `OrderedBytes`, and the `Ord` impl works the same
 // way
-unsafe impl<T> OrderedBytes for &T where T: OrderedBytes + ?Sized {}
+impl<T> OrderedBytes for &T where T: OrderedBytes + ?Sized {}
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `NoPrefixesBytes`, and the wrapper type would not
 // change that property
-unsafe impl<T> NoPrefixesBytes for &T where T: NoPrefixesBytes + ?Sized {}
+impl<T> NoPrefixesBytes for &T where T: NoPrefixesBytes + ?Sized {}
 
 impl<T> AsBytes for &mut T
 where
@@ -331,15 +335,15 @@ where
     }
 }
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `OrderedBytes`, and the `Ord` impl works the same
 // way
-unsafe impl<T> OrderedBytes for &mut T where T: OrderedBytes + ?Sized {}
+impl<T> OrderedBytes for &mut T where T: OrderedBytes + ?Sized {}
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `NoPrefixesBytes`, and the wrapper type would not
 // change that property
-unsafe impl<T> NoPrefixesBytes for &mut T where T: NoPrefixesBytes + ?Sized {}
+impl<T> NoPrefixesBytes for &mut T where T: NoPrefixesBytes + ?Sized {}
 
 impl<T> AsBytes for Rc<T>
 where
@@ -350,15 +354,15 @@ where
     }
 }
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `OrderedBytes`, and the `Ord` impl works the same
 // way
-unsafe impl<T> OrderedBytes for Rc<T> where T: OrderedBytes + ?Sized {}
+impl<T> OrderedBytes for Rc<T> where T: OrderedBytes + ?Sized {}
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `NoPrefixesBytes`, and the wrapper type would not
 // change that property
-unsafe impl<T> NoPrefixesBytes for Rc<T> where T: NoPrefixesBytes + ?Sized {}
+impl<T> NoPrefixesBytes for Rc<T> where T: NoPrefixesBytes + ?Sized {}
 
 impl<T> AsBytes for Arc<T>
 where
@@ -369,15 +373,15 @@ where
     }
 }
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `OrderedBytes`, and the `Ord` impl works the same
 // way
-unsafe impl<T> OrderedBytes for Arc<T> where T: OrderedBytes + ?Sized {}
+impl<T> OrderedBytes for Arc<T> where T: OrderedBytes + ?Sized {}
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `NoPrefixesBytes`, and the wrapper type would not
 // change that property
-unsafe impl<T> NoPrefixesBytes for Arc<T> where T: NoPrefixesBytes + ?Sized {}
+impl<T> NoPrefixesBytes for Arc<T> where T: NoPrefixesBytes + ?Sized {}
 
 impl<T> AsBytes for Box<T>
 where
@@ -388,15 +392,15 @@ where
     }
 }
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `OrderedBytes`, and the `Ord` impl works the same
 // way
-unsafe impl<T> OrderedBytes for Box<T> where T: OrderedBytes + ?Sized {}
+impl<T> OrderedBytes for Box<T> where T: OrderedBytes + ?Sized {}
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `NoPrefixesBytes`, and the wrapper type would not
 // change that property
-unsafe impl<T> NoPrefixesBytes for Box<T> where T: NoPrefixesBytes + ?Sized {}
+impl<T> NoPrefixesBytes for Box<T> where T: NoPrefixesBytes + ?Sized {}
 
 impl<T> AsBytes for ManuallyDrop<T>
 where
@@ -407,15 +411,15 @@ where
     }
 }
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `OrderedBytes`, and the `Ord` impl works the same
 // way
-unsafe impl<T> OrderedBytes for ManuallyDrop<T> where T: OrderedBytes + ?Sized {}
+impl<T> OrderedBytes for ManuallyDrop<T> where T: OrderedBytes + ?Sized {}
 
-// SAFETY: This trait is safe to implement because the underlying
+// The trait requirements hold because the underlying
 // type is already implements `NoPrefixesBytes`, and the wrapper type would not
 // change that property
-unsafe impl<T> NoPrefixesBytes for ManuallyDrop<T> where T: NoPrefixesBytes + ?Sized {}
+impl<T> NoPrefixesBytes for ManuallyDrop<T> where T: NoPrefixesBytes + ?Sized {}
 
 #[cfg(feature = "std")]
 impl AsBytes for IoSlice<'_> {

@@ -23,3 +23,6 @@ perf.data*
 # cargo-mutants data
 /mutants.out
 /mutants.out.old
+
+# Spell checker workspace dictionary
+.harper-dictionary.txt
