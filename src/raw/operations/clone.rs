@@ -3,29 +3,14 @@
 use alloc::vec::Vec;
 use core::alloc::Allocator;
 
-use crate::{
-    AsBytes,
-    raw::{
-        ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNodeCommon, LinkedLeafNode,
-        LinkedOpaqueNodePtr, Node, NodePtr, OpaqueNodePtr, deallocate_tree,
-        match_concrete_inner_node_ptr, match_concrete_node_ptr,
-    },
+use crate::raw::{
+    ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNodeCommon, LeafNode, Node, NodePtr,
+    OpaqueNodePtr, deallocate_tree, match_concrete_inner_node_ptr, match_concrete_node_ptr,
 };
 
-/// The result of cloning a trie
-#[derive(Debug)]
-pub struct CloneResult<K, V, const PREFIX_LEN: usize> {
-    /// The new root node of the trie
-    pub root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
-    /// The first leaf in the trie, aka the leaf with the minimum key
-    pub min_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
-    /// The last leaf in the trie, aka the leaf with the maximum key
-    pub max_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
-}
-
-/// Drop guard that deallocates a partially-cloned trie if a user-provided
-/// `Clone` implementation (for `K`, `V`, or a node header) panics partway
-/// through [`clone_unchecked`].
+/// Drop guard that deallocates a partially-cloned trie if the leaf clone hook
+/// (for example, a user-provided `Clone` implementation for `K` or `V`) panics
+/// partway through [`clone_unchecked`].
 struct PartialCloneGuard<'a, K, V, A: Allocator, const PREFIX_LEN: usize> {
     /// Root of the partially-built new trie, or `None` if no node has been
     /// allocated yet.
@@ -62,22 +47,30 @@ impl<K, V, A: Allocator, const PREFIX_LEN: usize> Drop
 
 /// Clone the given trie and all the key-values paired contained.
 ///
+/// The clone operation visits the leaves in ascending order, which the `clone_leaf` closure may use
+/// to track progress through the clone and maintain some additional state (min/max/sibling
+/// pointers/etc). If the `clone_leaf` function panics, then all the partial trie allocated so far
+/// will be cleaned up (deallocated), to prevent memory leaks.
+///
 /// This function does not use recursion to clone, so it should not cause stack
 /// overflow when cloning a deep trie.
 ///
 /// # Safety
 ///
-/// This function can only be called while there are no mutable references to
-/// any of the nodes in this trie.
-pub unsafe fn clone_unchecked<
-    K: Clone + AsBytes,
-    V: Clone,
-    A: Allocator,
-    const PREFIX_LEN: usize,
->(
-    root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+///  - This function can only be called while there are no mutable references to any of the nodes in
+///    this trie.
+///  - The `clone_leaf` function is passed a leaf node from the old trie and it must return a new
+///    leaf node that is not connected to the old trie. It also must allocate the new leaf using the
+///    same `alloc` passed to this function call.
+pub unsafe fn clone_unchecked<K, V, A, F, const PREFIX_LEN: usize>(
+    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
-) -> CloneResult<K, V, PREFIX_LEN> {
+    mut clone_leaf: F,
+) -> OpaqueNodePtr<K, V, PREFIX_LEN>
+where
+    A: Allocator,
+    F: FnMut(&LeafNode<K, V, PREFIX_LEN>) -> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+{
     /// Update the current parent node with the newly cloned child, inserting it
     /// at the given key byte.
     ///
@@ -200,8 +193,6 @@ pub unsafe fn clone_unchecked<
         new_root_node: None,
         alloc,
     };
-    let mut first_leaf: Option<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>> = None;
-    let mut previous_leaf: Option<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>> = None;
 
     // We're okay to fabricate a key_byte for the root, since it will never be
     // inserted into a parent node
@@ -227,18 +218,12 @@ pub unsafe fn clone_unchecked<
                 // to the original trie
                 let leaf = unsafe { leaf_ptr.as_ref() };
 
-                let new_leaf = leaf.clone_without_siblings();
-                let new_leaf_ptr = NodePtr::allocate_node_ptr(new_leaf, alloc);
-                if let Some(previous_ptr) = previous_leaf {
-                    // SAFETY: The `clone_unchecked` safety comment covers other mutable references
-                    // to the original trie
-                    unsafe { LinkedLeafNode::insert_after(new_leaf_ptr, previous_ptr) };
-                }
-                previous_leaf = Some(new_leaf_ptr);
-                let _ = first_leaf.get_or_insert(new_leaf_ptr);
+                let new_leaf_ptr = clone_leaf(leaf);
 
                 // SAFETY: There are no mutable references to any nodes in the
-                // `unfinished_nodes_stack`
+                // `unfinished_nodes_stack`. `new_leaf_ptr` is a new leaf allocated with `alloc`,
+                // covered by the `clone_unchecked` safety doc, so the guard can take ownership of
+                // it.
                 unsafe {
                     update_parent(
                         &mut unfinished_nodes_stack,
@@ -256,13 +241,9 @@ pub unsafe fn clone_unchecked<
         "The list of unfinished nodes must be empty when exiting the loop"
     );
 
-    let new_root_node = guard.into_root();
-
-    CloneResult {
-        root: new_root_node.expect("there should be at least one cloned node"),
-        min_leaf: first_leaf.expect("should visit at least one leaf in a non-empty trie"),
-        max_leaf: previous_leaf.expect("should visit at least one leaf in a non-empty trie"),
-    }
+    guard
+        .into_root()
+        .expect("there should be at least one cloned node")
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -270,9 +251,8 @@ mod tests {
     use alloc::boxed::Box;
     use core::fmt;
 
-    use super::*;
     use crate::{
-        TreeMap,
+        AsBytes, TreeMap,
         testing::{
             PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix,
             generate_keys_skewed, swap,
