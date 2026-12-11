@@ -802,8 +802,18 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
         // - `self.alloc` is the same allocator which is used for all inserts and deletes on this
         //   tree
         // - Invalidated pointers covered by this caller's functions requirements
-        let delete_result =
-            unsafe { delete_point.apply(self.state.as_ref().unwrap_unchecked().root, &self.alloc) };
+        let root = unsafe { self.state.as_ref().unwrap_unchecked().root };
+
+        // Remove the target leaf node from the tree leaf linked list. The `remove_self` method
+        // leaves the `previous`/`next` values of the target unchanged, so they can still be used
+        // later to update the tree `min_leaf` and `max_leaf`.
+        //
+        // SAFETY: We have a mutable reference to the tree, so there are no concurrent reads or
+        // writes of this leaf or its siblings.
+        unsafe { LinkedLeafNode::remove_self(delete_point.leaf_node_ptr) };
+
+        // SAFETY: Covered by the safety comment above.
+        let delete_result = unsafe { delete_point.apply(root, &self.alloc) };
 
         match &mut self.state {
             Some(state) => {

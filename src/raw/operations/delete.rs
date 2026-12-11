@@ -3,9 +3,8 @@ use core::{alloc::Allocator, fmt};
 use crate::{
     AsBytes,
     raw::{
-        Descent, DescentEnd, InnerNode, InnerNodeCommon, LeafNode, LinkedLeafNode, LinkedLeafValue,
-        LinkedOpaqueNodePtr, NodePtr, OpaqueNodePtr, TreePath, TreePathSearch,
-        match_concrete_node_ptr, optimistic_descent,
+        Descent, DescentEnd, InnerNode, InnerNodeCommon, LeafNode, NodePtr, OpaqueNodePtr,
+        TreePath, TreePathSearch, match_concrete_node_ptr, optimistic_descent,
     },
 };
 
@@ -139,13 +138,13 @@ unsafe fn remove_child_from_inner_node_and_compress<
 ///    references.
 ///  - `alloc` must be the same allocator that was used to allocate the nodes of the trie.
 unsafe fn inner_delete_non_root_unchecked<K, V, const PREFIX_LEN: usize, A: Allocator>(
-    leaf_node_ptr: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
-    parent_node_ptr: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+    leaf_node_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    parent_node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
     child_key_byte: u8,
-    grandparent_node_ptr: Option<(LinkedOpaqueNodePtr<K, V, PREFIX_LEN>, u8)>,
-    original_root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+    grandparent_node_ptr: Option<(OpaqueNodePtr<K, V, PREFIX_LEN>, u8)>,
+    original_root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
-) -> DeleteResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
+) -> DeleteResult<K, V, PREFIX_LEN> {
     let new_parent_node_ptr = match_concrete_node_ptr!(match (parent_node_ptr.to_node_ptr()) {
         InnerNode(parent_node_ptr) => unsafe {
             // SAFETY: Covered by containing function safety doc
@@ -178,10 +177,6 @@ unsafe fn inner_delete_non_root_unchecked<K, V, const PREFIX_LEN: usize, A: Allo
             },
         })
     }
-
-    // SAFETY: Function safety doc covers the no concurrent read or modification of
-    // this leaf node.
-    unsafe { LeafNode::remove_self(leaf_node_ptr) }
 
     // SAFETY: `leaf_node_ptr` is a unique pointer to the leaf node, no other code
     // will deallocate this
@@ -228,9 +223,13 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for DeletePoint<K, V, PREFIX_LEN>
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
     /// Handle the logic of deleting a leaf node from the tree, after it has
     /// been found.
+    ///
+    /// This function only changes the structure of the trie. If the leaves are
+    /// part of a linked list, the caller is responsible for unlinking the
+    /// deleted leaf.
     ///
     /// # Safety
     ///  - The `root` [`OpaqueNodePtr`] must be a unique pointer to the underlying tree
@@ -243,15 +242,11 @@ impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, LinkedLeafValue<K, V, PREFIX_
     ///    pointers, the new pointers are returned in [`DeleteResult`].
     pub unsafe fn apply<A: Allocator>(
         self,
-        root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+        root: OpaqueNodePtr<K, V, PREFIX_LEN>,
         alloc: &A,
-    ) -> DeleteResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
+    ) -> DeleteResult<K, V, PREFIX_LEN> {
         match self.path {
             TreePath::Root => {
-                // The leaf node was also the root node. We don't need to remove the leaf from
-                // the linked list here because the `previous` and `next` pointers should both
-                // be `None`, since it is the only leaf.
-
                 // SAFETY: The original `root` node pointer is a unique pointer to the tree
                 // (required by safety doc), which means that leaf_node_ptr is also unique and
                 // can be deallocated.
