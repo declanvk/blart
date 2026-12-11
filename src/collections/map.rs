@@ -1246,14 +1246,25 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
                         greater_than_or_equal_root,
                         greater_than_or_equal_min_leaf,
                     } => {
+                        // Cut the leaf linked list between the two trees. The boundary leaves were
+                        // adjacent in the original tree.
+                        //
+                        // SAFETY: We hold a mutable reference to the tree, so there is no other
+                        // access to these leaves. They are different leaves, and each mutable
+                        // reference only lasts for its own statement.
+                        unsafe {
+                            less_than_root_max_leaf.as_mut().value_mut().next = None;
+                            greater_than_or_equal_min_leaf.as_mut().value_mut().previous = None;
+                        }
+
                         state.root = less_than_root;
                         let prev_max_leaf = state.max_leaf;
                         state.max_leaf = less_than_root_max_leaf;
                         let prev_num_entries = self.num_entries;
                         // Count the entries in the smaller tree by walking out from the split point
                         // in both directions at once, so this takes time proportional to the
-                        // smaller tree. The leaf list was cut between the two trees, so each walk
-                        // stops at the end of its own tree.
+                        // smaller tree. The leaf list was cut between the two trees above, so each
+                        // walk stops at the end of its own tree.
                         self.num_entries = {
                             let mut left_cursor = Some(less_than_root_max_leaf);
                             let mut right_cursor = Some(greater_than_or_equal_min_leaf);

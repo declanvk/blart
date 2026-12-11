@@ -2,7 +2,7 @@ use alloc::{alloc::Global, boxed::Box, vec::Vec};
 
 use super::*;
 use crate::{
-    raw::{LinkedLeafValue, NodeType, deallocate_tree, search_unchecked},
+    raw::{LinkedLeafValue, LinkedOpaqueNodePtr, NodeType, deallocate_tree, search_unchecked},
     testing::{
         PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix, generate_keys_skewed,
         setup_tree_from_entries,
@@ -99,6 +99,11 @@ fn check_split_off_with<const PREFIX_LEN: usize>(
                 greater_than_or_equal_root,
                 greater_than_or_equal_min_leaf,
             } => {
+                // Cut the leaf linked list between the two trees, the same way that
+                // `TreeMap::split_off` does, so that the sibling links can be checked
+                less_than_root_max_leaf.as_mut().value_mut().next = None;
+                greater_than_or_equal_min_leaf.as_mut().value_mut().previous = None;
+
                 check_side(less_than_root, &expected_left);
                 check_side(greater_than_or_equal_root, &expected_right);
 
