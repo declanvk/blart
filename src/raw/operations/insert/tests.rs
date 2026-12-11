@@ -319,7 +319,12 @@ fn insert_existing_key_overwrite() {
     };
     assert_eq!(insert_result.new_root, current_root);
     assert_eq!(
-        insert_result.existing_leaf.unwrap().value_ref().value_ref(),
+        insert_result
+            .leaf_placement
+            .into_replaced_leaf()
+            .unwrap()
+            .value_ref()
+            .value_ref(),
         &'D'
     );
 
@@ -333,7 +338,12 @@ fn insert_existing_key_overwrite() {
     };
     assert_eq!(insert_result.new_root, current_root);
     assert_eq!(
-        insert_result.existing_leaf.unwrap().value_ref().value_ref(),
+        insert_result
+            .leaf_placement
+            .into_replaced_leaf()
+            .unwrap()
+            .value_ref()
+            .value_ref(),
         &'C'
     );
 
@@ -347,7 +357,12 @@ fn insert_existing_key_overwrite() {
     };
     assert_eq!(insert_result.new_root, current_root);
     assert_eq!(
-        insert_result.existing_leaf.unwrap().value_ref().value_ref(),
+        insert_result
+            .leaf_placement
+            .into_replaced_leaf()
+            .unwrap()
+            .value_ref()
+            .value_ref(),
         &'B'
     );
 
@@ -361,7 +376,12 @@ fn insert_existing_key_overwrite() {
     };
     assert_eq!(insert_result.new_root, current_root);
     assert_eq!(
-        insert_result.existing_leaf.unwrap().value_ref().value_ref(),
+        insert_result
+            .leaf_placement
+            .into_replaced_leaf()
+            .unwrap()
+            .value_ref()
+            .value_ref(),
         &'A'
     );
 

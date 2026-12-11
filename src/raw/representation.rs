@@ -476,6 +476,15 @@ pub enum Sibling<K, V, const PREFIX_LEN: usize> {
     Previous(OpaqueNodePtr<K, V, PREFIX_LEN>),
 }
 
+impl<K, V, const PREFIX_LEN: usize> fmt::Debug for Sibling<K, V, PREFIX_LEN> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Next(node) => f.debug_tuple("Next").field(node).finish(),
+            Self::Previous(node) => f.debug_tuple("Previous").field(node).finish(),
+        }
+    }
+}
+
 /// Common methods implemented by all inner nodes that will be used in the tree.
 ///
 /// To contrast with [`InnerNodeCommon`], this trait:

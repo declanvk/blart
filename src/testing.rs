@@ -343,7 +343,13 @@ where
     use crate::raw::search_for_insert_point;
 
     let insert_point = unsafe { search_for_insert_point(root, key.as_bytes())? };
-    Ok(unsafe { insert_point.apply(key, value, &Global) })
+    let mut insert_result =
+        unsafe { insert_point.apply(key, LinkedLeafValue::new(value), &Global) };
+
+    // Add the new leaf to the leaf linked list, the same way that `TreeMap` does
+    unsafe { crate::collections::map::link_inserted_leaf(&mut insert_result, None) };
+
+    Ok(insert_result)
 }
 
 #[cfg(test)]
