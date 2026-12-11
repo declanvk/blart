@@ -15,9 +15,9 @@ use core::{
 use crate::{
     AsBytes, NoPrefixesBytes,
     raw::{
-        CloneResult, DeletePoint, DeleteResult, InsertKind, InsertPoint, InsertPrefixError,
-        InsertResult, LeafNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
-        PrefixInsertPoint, SplitOffResult, clone_unchecked, deallocate_tree,
+        DeletePoint, DeleteResult, InsertKind, InsertPoint, InsertPrefixError, InsertResult,
+        LeafNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
+        OptionalLinkedLeafPtr, PrefixInsertPoint, SplitOffResult, clone_unchecked, deallocate_tree,
         find_maximum_to_delete, find_minimum_to_delete, prefix_search_unchecked,
         search_for_delete_point, search_for_insert_point, search_for_prefix_insert_point,
         search_unchecked, split_off_unchecked,
@@ -1794,18 +1794,40 @@ where
     fn clone(&self) -> Self {
         match &self.state {
             Some(state) => {
-                let CloneResult {
-                    root,
-                    min_leaf,
-                    max_leaf,
-                } = unsafe { clone_unchecked(state.root, &self.alloc) };
+                let mut min_leaf: OptionalLinkedLeafPtr<K, V, PREFIX_LEN> = None;
+                let mut max_leaf: OptionalLinkedLeafPtr<K, V, PREFIX_LEN> = None;
+
+                // Leaves are visited in ascending key order, so each new leaf goes at the end of
+                // the new linked list.
+                let clone_leaf = |leaf: &LinkedLeafNode<K, V, PREFIX_LEN>| {
+                    let new_leaf_ptr =
+                        NodePtr::allocate_node_ptr(leaf.clone_without_siblings(), &self.alloc);
+                    if let Some(previous_ptr) = max_leaf {
+                        // SAFETY: Both leaves belong to the new trie, which nothing else can access
+                        // until `clone_unchecked` returns. The new leaf has no siblings yet, and
+                        // `previous_ptr` is the last leaf of the list so far.
+                        unsafe { LinkedLeafNode::insert_after(new_leaf_ptr, previous_ptr) };
+                    }
+                    max_leaf = Some(new_leaf_ptr);
+                    let _ = min_leaf.get_or_insert(new_leaf_ptr);
+                    new_leaf_ptr
+                };
+
+                // SAFETY:
+                //  - We have a shared reference to the tree, so there are no mutable references to
+                //    any of its nodes.
+                //  - `clone_leaf` returns a newly allocated leaf, using the same allocator that is
+                //    passed to `clone_unchecked`.
+                let root = unsafe { clone_unchecked(state.root, &self.alloc, clone_leaf) };
 
                 TreeMap {
                     num_entries: self.num_entries,
                     state: Some(NonEmptyTree {
                         root,
-                        min_leaf,
-                        max_leaf,
+                        min_leaf: min_leaf
+                            .expect("should visit at least one leaf in a non-empty trie"),
+                        max_leaf: max_leaf
+                            .expect("should visit at least one leaf in a non-empty trie"),
                     }),
                     alloc: self.alloc.clone(),
                 }
