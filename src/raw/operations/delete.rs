@@ -3,8 +3,9 @@ use core::{alloc::Allocator, fmt};
 use crate::{
     AsBytes,
     raw::{
-        Descent, DescentEnd, InnerNode, InnerNodeCommon, LeafNode, NodePtr, OpaqueNodePtr,
-        TreePath, TreePathSearch, match_concrete_node_ptr, optimistic_descent,
+        Descent, DescentEnd, InnerNode, InnerNodeCommon, LeafNode, LinkedLeafNode, LinkedLeafValue,
+        LinkedOpaqueNodePtr, NodePtr, OpaqueNodePtr, TreePath, TreePathSearch,
+        match_concrete_node_ptr, optimistic_descent,
     },
 };
 
@@ -138,13 +139,13 @@ unsafe fn remove_child_from_inner_node_and_compress<
 ///    references.
 ///  - `alloc` must be the same allocator that was used to allocate the nodes of the trie.
 unsafe fn inner_delete_non_root_unchecked<K, V, const PREFIX_LEN: usize, A: Allocator>(
-    leaf_node_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-    parent_node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    leaf_node_ptr: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
+    parent_node_ptr: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
     child_key_byte: u8,
-    grandparent_node_ptr: Option<(OpaqueNodePtr<K, V, PREFIX_LEN>, u8)>,
-    original_root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    grandparent_node_ptr: Option<(LinkedOpaqueNodePtr<K, V, PREFIX_LEN>, u8)>,
+    original_root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
-) -> DeleteResult<K, V, PREFIX_LEN> {
+) -> DeleteResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
     let new_parent_node_ptr = match_concrete_node_ptr!(match (parent_node_ptr.to_node_ptr()) {
         InnerNode(parent_node_ptr) => unsafe {
             // SAFETY: Covered by containing function safety doc
@@ -227,7 +228,7 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for DeletePoint<K, V, PREFIX_LEN>
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
     /// Handle the logic of deleting a leaf node from the tree, after it has
     /// been found.
     ///
@@ -242,9 +243,9 @@ impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
     ///    pointers, the new pointers are returned in [`DeleteResult`].
     pub unsafe fn apply<A: Allocator>(
         self,
-        root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
         alloc: &A,
-    ) -> DeleteResult<K, V, PREFIX_LEN> {
+    ) -> DeleteResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
         match self.path {
             TreePath::Root => {
                 // The leaf node was also the root node. We don't need to remove the leaf from

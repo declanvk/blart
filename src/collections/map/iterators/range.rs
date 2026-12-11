@@ -8,8 +8,8 @@ use crate::{
     AsBytes, TreeMap,
     map::{DEFAULT_PREFIX_LEN, NonEmptyTree},
     raw::{
-        ChildEdge, Descent, DescentEnd, InnerNode, LeafNode, NoPath, NodePtr, OpaqueNodePtr,
-        RawIterator, SkippedPrefixMismatch, any_leaf, leaf_common_prefix_len,
+        ChildEdge, Descent, DescentEnd, InnerNode, LeafNode, LinkedLeafNode, NoPath, NodePtr,
+        OpaqueNodePtr, RawIterator, SkippedPrefixMismatch, any_leaf, leaf_common_prefix_len,
         locate_skipped_mismatch, match_concrete_node_ptr, maximum_unchecked, minimum_unchecked,
         optimistic_descent, verify_descent,
     },
@@ -286,7 +286,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
     tree: &NonEmptyTree<K, V, PREFIX_LEN>,
     bound: Bound<&[u8]>,
     is_start: bool,
-) -> Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> {
+) -> Option<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>> {
     Some(match bound {
         Bound::Included(key_bytes) | Bound::Excluded(key_bytes) => {
             // SAFETY: Covered by function safety doc
@@ -301,7 +301,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                         if is_start {
                             // SAFETY: Covered by function safety doc
                             let leaf = unsafe { leaf_ptr.as_ref() };
-                            leaf.next?
+                            leaf.value_ref().next?
                         } else {
                             leaf_ptr
                         }
@@ -310,7 +310,11 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                         if matches!(bound, Bound::Excluded(_)) {
                             // SAFETY: Covered by function safety doc
                             let leaf = unsafe { leaf_ptr.as_ref() };
-                            if is_start { leaf.next } else { leaf.previous }?
+                            if is_start {
+                                leaf.value_ref().next
+                            } else {
+                                leaf.value_ref().previous
+                            }?
                         } else {
                             leaf_ptr
                         }
@@ -321,7 +325,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                         } else {
                             // SAFETY: Covered by function safety doc
                             let leaf = unsafe { leaf_ptr.as_ref() };
-                            leaf.previous?
+                            leaf.value_ref().previous?
                         }
                     },
                 },
@@ -361,7 +365,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                                 // SAFETY: Covered by function safety doc
                                 unsafe {
                                     let min_leaf = min_leaf_ptr.as_ref();
-                                    min_leaf.previous?
+                                    min_leaf.value_ref().previous?
                                 }
                             }
                         } else {
@@ -379,7 +383,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                                 // next larger leaf
                                 unsafe {
                                     let max_leaf = max_leaf_ptr.as_ref();
-                                    max_leaf.next?
+                                    max_leaf.value_ref().next?
                                 }
                             } else {
                                 // In the case of an end bound, the maximum leaf is the largest key
@@ -410,7 +414,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                             // SAFETY: Covered by function safety doc
                             unsafe {
                                 let min_leaf = min_leaf_ptr.as_ref();
-                                min_leaf.previous?
+                                min_leaf.value_ref().previous?
                             }
                         }
                     },
@@ -490,7 +494,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                                 unsafe {
                                     let max_leaf_ptr = maximum_unchecked(node_ptr);
                                     let max_leaf = max_leaf_ptr.as_ref();
-                                    max_leaf.next?
+                                    max_leaf.value_ref().next?
                                 }
                             },
                             (true, Some((_, next_child))) => {
@@ -510,7 +514,7 @@ pub(crate) unsafe fn find_leaf_pointer_for_bound<K: AsBytes, V, const PREFIX_LEN
                                 unsafe {
                                     let min_leaf_ptr = minimum_unchecked(node_ptr);
                                     let min_leaf = min_leaf_ptr.as_ref();
-                                    min_leaf.previous?
+                                    min_leaf.value_ref().previous?
                                 }
                             },
                             (false, Some((_, prev_child))) => {
@@ -666,7 +670,7 @@ implement_range_iter!(
     struct Range {
         tree: &'a TreeMap<K, V, PREFIX_LEN, A>,
         item: (&'a K, &'a V),
-        as_key_value_ref
+        as_linked_key_value_ref
     }
 );
 
@@ -698,7 +702,7 @@ implement_range_iter!(
     struct RangeMut {
         tree: &'a mut TreeMap<K, V, PREFIX_LEN, A>,
         item: (&'a K, &'a mut V),
-        as_key_ref_value_mut
+        as_linked_key_ref_value_mut
     }
 );
 

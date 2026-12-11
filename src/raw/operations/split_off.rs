@@ -10,8 +10,9 @@ use crate::{
     AsBytes, OpaqueNodePtr,
     raw::{
         ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNode4, InnerNode16, InnerNode48,
-        InnerNodeCommon, InnerNodeDirect, InnerNodeType, LeafNode, NodePtr, PrefixMatch,
-        match_concrete_inner_node_ptr, match_concrete_node_ptr,
+        InnerNodeCommon, InnerNodeDirect, InnerNodeType, LeafNode, LinkedLeafValue,
+        LinkedOpaqueNodePtr, NodePtr, PrefixMatch, match_concrete_inner_node_ptr,
+        match_concrete_node_ptr,
         operations::{maximum_unchecked, minimum_unchecked},
     },
 };
@@ -55,10 +56,10 @@ use crate::{
 /// This function calls [`AsBytes::as_bytes`] on keys in the tree, which may panic. Those calls all
 /// happen before the tree is modified, so a panic leaves the tree unchanged.
 pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
     alloc: &A,
-) -> SplitOffResult<K, V, PREFIX_LEN> {
+) -> SplitOffResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
     let CollectSplitPointResult { path, terminal } = unsafe {
         // SAFETY: There is no concurrent mutation of the tree, covered by the safety requirements
         // of this function
@@ -92,8 +93,8 @@ pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN:
     // function. `max_left` and `min_right` are different leaves, and each mutable reference only
     // lasts for its own statement.
     unsafe {
-        max_left.as_mut().next = None;
-        min_right.as_mut().previous = None;
+        max_left.as_mut().value_mut().next = None;
+        min_right.as_mut().value_mut().previous = None;
     }
 
     let (mut left, mut right) = match terminal {
@@ -455,15 +456,27 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for CollectSplitPointTerminal<K, 
 ///  - This function cannot be called concurrently with any mutating operation on the tree that
 ///    `terminal` was collected from.
 unsafe fn find_split_boundary<K, V, const PREFIX_LEN: usize>(
-    terminal: &CollectSplitPointTerminal<K, V, PREFIX_LEN>,
-) -> SplitLeafNodes<K, V, PREFIX_LEN> {
+    terminal: &CollectSplitPointTerminal<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+) -> SplitLeafNodes<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
     // SAFETY: Covered by the safety requirements of the containing function
-    let from_max_left = |max_left: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>| {
-        (Some(max_left), unsafe { max_left.as_ref() }.next)
+    let from_max_left = |max_left: NodePtr<
+        PREFIX_LEN,
+        LeafNode<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+    >| {
+        (
+            Some(max_left),
+            unsafe { max_left.as_ref().value_ref() }.next,
+        )
     };
     // SAFETY: Covered by the safety requirements of the containing function
-    let from_min_right = |min_right: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>| {
-        (unsafe { min_right.as_ref() }.previous, Some(min_right))
+    let from_min_right = |min_right: NodePtr<
+        PREFIX_LEN,
+        LeafNode<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+    >| {
+        (
+            unsafe { min_right.as_ref().value_ref() }.previous,
+            Some(min_right),
+        )
     };
 
     match terminal {

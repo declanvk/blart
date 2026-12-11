@@ -138,7 +138,7 @@ implement_prefix_iter!(
     struct Prefix {
         tree: &'a TreeMap<K, V, PREFIX_LEN, A>,
         item: (&'a K, &'a V),
-        as_key_value_ref
+        as_linked_key_value_ref
     }
 );
 
@@ -170,7 +170,7 @@ implement_prefix_iter!(
     struct PrefixMut {
         tree: &'a mut TreeMap<K, V, PREFIX_LEN, A>,
         item: (&'a K, &'a mut V),
-        as_key_ref_value_mut
+        as_linked_key_ref_value_mut
     }
 );
 

@@ -7,7 +7,7 @@ use alloc::{
 use super::*;
 use crate::{
     TreeMap,
-    raw::{NodeType, deallocate_tree, search_unchecked},
+    raw::{LinkedLeafNode, NodeType, deallocate_tree, search_unchecked},
     testing::{PrefixExpansion, generate_key_with_prefix, setup_tree_from_entries, swap},
 };
 
@@ -18,7 +18,7 @@ fn delete_singleton_tree_leaf() {
         &Global,
     );
 
-    let root: OpaqueNodePtr<Box<[u8]>, String, 16> = first_leaf.to_opaque();
+    let root: LinkedOpaqueNodePtr<Box<[u8]>, String, 16> = first_leaf.to_opaque();
 
     unsafe {
         assert!(search_for_delete_point(root, [1, 2, 3, 5].as_ref()).is_none());
@@ -31,7 +31,7 @@ fn delete_singleton_tree_leaf() {
             .apply(root, &Global);
         assert!(delete_result.new_root.is_none());
         assert_eq!(delete_result.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4]);
-        assert_eq!(delete_result.deleted_leaf.value_ref(), &"1234");
+        assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &"1234");
     }
 }
 
@@ -49,7 +49,7 @@ fn delete_entire_small_tree() {
         .copied()
         .map(|(key, value)| (Box::<[u8]>::from(key), value));
 
-    let mut root: OpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
+    let mut root: LinkedOpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
 
     assert_eq!(root.node_type(), NodeType::Node4);
 
@@ -65,7 +65,7 @@ fn delete_entire_small_tree() {
             delete_result.deleted_leaf.key_ref().as_ref(),
             &[1, 2, 3, 4, 7, 8]
         );
-        assert_eq!(delete_result.deleted_leaf.value_ref(), &'C');
+        assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &'C');
         let new_root = delete_result.new_root.unwrap();
         assert_eq!(new_root, root);
         root = new_root;
@@ -76,7 +76,10 @@ fn delete_entire_small_tree() {
             if value == 'C' {
                 assert!(search_result.is_none());
             } else {
-                assert_eq!(search_result.unwrap().read().value_ref(), &value);
+                assert_eq!(
+                    search_result.unwrap().read().value_ref().value_ref(),
+                    &value
+                );
             }
         }
 
@@ -87,7 +90,7 @@ fn delete_entire_small_tree() {
             delete_result.deleted_leaf.key_ref().as_ref(),
             &[1, 2, 3, 4, 5, 9]
         );
-        assert_eq!(delete_result.deleted_leaf.value_ref(), &'D');
+        assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &'D');
         let new_root = delete_result.new_root.unwrap();
         assert_eq!(new_root, root);
         root = new_root;
@@ -99,7 +102,7 @@ fn delete_entire_small_tree() {
             delete_result.deleted_leaf.key_ref().as_ref(),
             &[2, 4, 6, 8, 10, 12]
         );
-        assert_eq!(delete_result.deleted_leaf.value_ref(), &'B');
+        assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &'B');
         let new_root = delete_result.new_root.unwrap();
         assert_ne!(new_root, root);
         root = new_root;
@@ -112,7 +115,7 @@ fn delete_entire_small_tree() {
             delete_result.deleted_leaf.key_ref().as_ref(),
             &[1, 2, 3, 4, 5, 6]
         );
-        assert_eq!(delete_result.deleted_leaf.value_ref(), &'A');
+        assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &'A');
         assert!(delete_result.new_root.is_none());
     }
 }
@@ -136,7 +139,7 @@ fn delete_one_entry_n16_remains() {
         .copied()
         .map(|(key, value)| (Box::<[u8]>::from(key), value));
 
-    let mut root: OpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
+    let mut root: LinkedOpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
 
     assert_eq!(root.node_type(), NodeType::Node16);
 
@@ -145,7 +148,7 @@ fn delete_one_entry_n16_remains() {
             .unwrap()
             .apply(root, &Global);
         assert_eq!(delete_result.new_root.unwrap(), root);
-        assert_eq!(delete_result.deleted_leaf.value_ref(), &'E');
+        assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &'E');
         assert_eq!(
             delete_result.deleted_leaf.key_ref().as_ref(),
             &[1, 2, 3, 9, 5, 6]
@@ -162,7 +165,7 @@ fn delete_one_entry_n16_remains() {
 fn delete_one_entry_n48_shrinks() {
     let entries_it = (1..=17).map(|value| (Box::<[u8]>::from(&[1, 2, 3, value, 5, 6][..]), value));
 
-    let mut root: OpaqueNodePtr<Box<[u8]>, u8, 16> = setup_tree_from_entries(entries_it);
+    let mut root: LinkedOpaqueNodePtr<Box<[u8]>, u8, 16> = setup_tree_from_entries(entries_it);
 
     assert_eq!(root.node_type(), NodeType::Node48);
 
@@ -172,7 +175,7 @@ fn delete_one_entry_n48_shrinks() {
             .apply(root, &Global);
 
         assert_ne!(delete_result.new_root.unwrap(), root);
-        assert_eq!(delete_result.deleted_leaf.value_ref(), &9);
+        assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &9);
         assert_eq!(
             delete_result.deleted_leaf.key_ref().as_ref(),
             &[1, 2, 3, 9, 5, 6]
@@ -189,7 +192,7 @@ fn delete_one_entry_n48_shrinks() {
 fn delete_one_entry_n256_shrinks() {
     let entries_it = (1..=49).map(|value| (Box::<[u8]>::from(&[1, 2, 3, value, 5, 6][..]), value));
 
-    let mut root: OpaqueNodePtr<Box<[u8]>, u8, 16> = setup_tree_from_entries(entries_it);
+    let mut root: LinkedOpaqueNodePtr<Box<[u8]>, u8, 16> = setup_tree_from_entries(entries_it);
 
     assert_eq!(root.node_type(), NodeType::Node256);
 
@@ -200,7 +203,7 @@ fn delete_one_entry_n256_shrinks() {
     };
 
     assert_ne!(delete.new_root.unwrap(), root);
-    assert_eq!(delete.deleted_leaf.value_ref(), &24);
+    assert_eq!(delete.deleted_leaf.value_ref().value_ref(), &24);
     assert_eq!(delete.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 24, 5, 6]);
 
     root = delete.new_root.unwrap();
@@ -211,7 +214,7 @@ fn delete_one_entry_n256_shrinks() {
 
 #[test]
 fn delete_minimum_singleton_tree() {
-    let first_leaf: NodePtr<16, LeafNode<Box<[u8]>, String, 16>> = NodePtr::allocate_node_ptr(
+    let first_leaf: NodePtr<16, LinkedLeafNode<Box<[u8]>, String, 16>> = NodePtr::allocate_node_ptr(
         LeafNode::<Box<[u8]>, _, 16>::with_no_siblings(Box::from([1, 2, 3, 4]), "1234".to_string()),
         &Global,
     );
@@ -221,7 +224,7 @@ fn delete_minimum_singleton_tree() {
     let delete_result = unsafe { find_minimum_to_delete(root).apply(root, &Global) };
     assert!(delete_result.new_root.is_none());
     assert_eq!(delete_result.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4]);
-    assert_eq!(delete_result.deleted_leaf.value_ref(), &"1234");
+    assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &"1234");
 }
 
 #[test]
@@ -238,12 +241,12 @@ fn delete_minimum_entire_small_tree() {
         .copied()
         .map(|(key, value)| (Box::<[u8]>::from(key), value));
 
-    let mut root: OpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
+    let mut root: LinkedOpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
 
     assert_eq!(root.node_type(), NodeType::Node4);
 
     let d1 = unsafe { find_minimum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d1.deleted_leaf.value_ref(), &'A');
+    assert_eq!(d1.deleted_leaf.value_ref().value_ref(), &'A');
     assert_eq!(d1.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4, 5, 6]);
 
     let new_root = d1.new_root.unwrap();
@@ -256,19 +259,22 @@ fn delete_minimum_entire_small_tree() {
         if value == 'A' {
             assert!(search_result.is_none());
         } else {
-            assert_eq!(search_result.unwrap().read().value_ref(), &value);
+            assert_eq!(
+                search_result.unwrap().read().value_ref().value_ref(),
+                &value
+            );
         }
     }
 
     let d2 = unsafe { find_minimum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d2.deleted_leaf.value_ref(), &'D');
+    assert_eq!(d2.deleted_leaf.value_ref().value_ref(), &'D');
     assert_eq!(d2.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4, 5, 9]);
     let new_root = d2.new_root.unwrap();
     assert_eq!(new_root, root);
     root = new_root;
 
     let d3 = unsafe { find_minimum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d3.deleted_leaf.value_ref(), &'C');
+    assert_eq!(d3.deleted_leaf.value_ref().value_ref(), &'C');
     assert_eq!(d3.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4, 7, 8]);
     let new_root = d3.new_root.unwrap();
     assert_ne!(new_root, root);
@@ -276,14 +282,14 @@ fn delete_minimum_entire_small_tree() {
     assert_eq!(root.node_type(), NodeType::Leaf);
 
     let d4 = unsafe { find_minimum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d4.deleted_leaf.value_ref(), &'B');
+    assert_eq!(d4.deleted_leaf.value_ref().value_ref(), &'B');
     assert_eq!(d4.deleted_leaf.key_ref().as_ref(), &[2, 4, 6, 8, 10, 12]);
     assert!(d4.new_root.is_none());
 }
 
 #[test]
 fn delete_maximum_singleton_tree() {
-    let first_leaf: NodePtr<16, LeafNode<Box<[u8]>, String, 16>> = NodePtr::allocate_node_ptr(
+    let first_leaf: NodePtr<16, LinkedLeafNode<Box<[u8]>, String, 16>> = NodePtr::allocate_node_ptr(
         LeafNode::<Box<[u8]>, _, 16>::with_no_siblings(Box::from([1, 2, 3, 4]), "1234".to_string()),
         &Global,
     );
@@ -293,7 +299,7 @@ fn delete_maximum_singleton_tree() {
     let delete_result = unsafe { find_maximum_to_delete(root).apply(root, &Global) };
     assert!(delete_result.new_root.is_none());
     assert_eq!(delete_result.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4]);
-    assert_eq!(delete_result.deleted_leaf.value_ref(), &"1234");
+    assert_eq!(delete_result.deleted_leaf.value_ref().value_ref(), &"1234");
 }
 
 #[test]
@@ -310,12 +316,12 @@ fn delete_maximum_entire_small_tree() {
         .copied()
         .map(|(key, value)| (Box::<[u8]>::from(key), value));
 
-    let mut root: OpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
+    let mut root: LinkedOpaqueNodePtr<Box<[u8]>, char, 16> = setup_tree_from_entries(entries_it);
 
     assert_eq!(root.node_type(), NodeType::Node4);
 
     let d1 = unsafe { find_maximum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d1.deleted_leaf.value_ref(), &'B');
+    assert_eq!(d1.deleted_leaf.value_ref().value_ref(), &'B');
     assert_eq!(d1.deleted_leaf.key_ref().as_ref(), &[2, 4, 6, 8, 10, 12]);
 
     let new_root = d1.new_root.unwrap();
@@ -329,12 +335,15 @@ fn delete_maximum_entire_small_tree() {
         if value == 'B' {
             assert!(search_result.is_none());
         } else {
-            assert_eq!(search_result.unwrap().read().value_ref(), &value);
+            assert_eq!(
+                search_result.unwrap().read().value_ref().value_ref(),
+                &value
+            );
         }
     }
 
     let d2 = unsafe { find_maximum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d2.deleted_leaf.value_ref(), &'C');
+    assert_eq!(d2.deleted_leaf.value_ref().value_ref(), &'C');
     assert_eq!(d2.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4, 7, 8]);
     let new_root = d2.new_root.unwrap();
     // root moved again
@@ -342,7 +351,7 @@ fn delete_maximum_entire_small_tree() {
     root = new_root;
 
     let d3 = unsafe { find_maximum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d3.deleted_leaf.value_ref(), &'D');
+    assert_eq!(d3.deleted_leaf.value_ref().value_ref(), &'D');
     assert_eq!(d3.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4, 5, 9]);
     let new_root = d3.new_root.unwrap();
     assert_ne!(new_root, root);
@@ -350,7 +359,7 @@ fn delete_maximum_entire_small_tree() {
     assert_eq!(root.node_type(), NodeType::Leaf);
 
     let d4 = unsafe { find_maximum_to_delete(root).apply(root, &Global) };
-    assert_eq!(d4.deleted_leaf.value_ref(), &'A');
+    assert_eq!(d4.deleted_leaf.value_ref().value_ref(), &'A');
     assert_eq!(d4.deleted_leaf.key_ref().as_ref(), &[1, 2, 3, 4, 5, 6]);
     assert!(d4.new_root.is_none());
 }

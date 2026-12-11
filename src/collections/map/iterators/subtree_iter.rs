@@ -4,7 +4,7 @@ use core::{alloc::Allocator, iter::FusedIterator, marker::PhantomData};
 use crate::{
     AsBytes, TreeMap,
     map::DEFAULT_PREFIX_LEN,
-    raw::{OpaqueNodePtr, RawIterator, maximum_unchecked, minimum_unchecked},
+    raw::{LinkedOpaqueNodePtr, RawIterator, maximum_unchecked, minimum_unchecked},
 };
 
 macro_rules! implement_prefix_iter {
@@ -33,7 +33,7 @@ macro_rules! implement_prefix_iter {
             ///  - `root` must life for as long as the chosen lifetime and non mutated for the
             ///    length of that lifetime.
             pub(crate) unsafe fn new(
-                root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+                root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
             ) -> Self {
                 let (start, end) =
                     // SAFETY: The safety doc of this function guarantees no mutating
@@ -92,7 +92,7 @@ implement_prefix_iter!(
     struct SubtreeIter {
         tree: &'a TreeMap<K, V, PREFIX_LEN, A>,
         item: (&'a K, &'a V),
-        as_key_value_ref
+        as_linked_key_value_ref
     }
 );
 
@@ -125,7 +125,7 @@ implement_prefix_iter!(
     struct SubtreeIterMut {
         tree: &'a mut TreeMap<K, V, PREFIX_LEN, A>,
         item: (&'a K, &'a mut V),
-        as_key_ref_value_mut
+        as_linked_key_ref_value_mut
     }
 );
 

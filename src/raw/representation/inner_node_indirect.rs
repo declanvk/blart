@@ -560,9 +560,9 @@ mod tests {
 
     #[test]
     fn lookup() {
-        let mut l1 = LeafNode::with_no_siblings(Box::from([]), ());
-        let mut l2 = LeafNode::with_no_siblings(Box::from([]), ());
-        let mut l3 = LeafNode::with_no_siblings(Box::from([]), ());
+        let mut l1 = LeafNode::new(Box::from([]), ());
+        let mut l2 = LeafNode::new(Box::from([]), ());
+        let mut l3 = LeafNode::new(Box::from([]), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -592,9 +592,9 @@ mod tests {
 
     #[test]
     fn grow() {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -668,10 +668,10 @@ mod tests {
     }
 
     fn fixture() -> FixtureReturn<InnerNode48<Box<[u8]>, (), 16>, 4> {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l4 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
+        let mut l4 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -765,10 +765,10 @@ mod tests {
     }
 
     fn fixture_empty_edges() -> FixtureReturn<InnerNode48<Box<[u8]>, (), 16>, 4> {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l4 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
+        let mut l4 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();

@@ -922,7 +922,7 @@ mod tests {
             mem::align_of::<OpaqueValue>()
         );
 
-        let mut leaf = LeafNode::<Box<[u8]>, (), 16>::with_no_siblings(vec![].into(), ());
+        let mut leaf = LeafNode::<Box<[u8]>, (), 16>::new(vec![].into(), ());
         let leaf_ptr = NodePtr::from(&mut leaf).to_opaque();
 
         let n4 = InnerNode4::<Box<[u8]>, (), 16>::from_two_children(
@@ -968,7 +968,7 @@ mod tests {
         N: InnerNode<PREFIX_LEN, Key = Box<[u8]>, Value = ()>,
     {
         let mut leaves: Vec<LeafNode<Box<[u8]>, (), PREFIX_LEN>> = (0..num_children)
-            .map(|_| LeafNode::with_no_siblings(vec![].into(), ()))
+            .map(|_| LeafNode::new(vec![].into(), ()))
             .collect();
 
         let leaf_pointers: Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>> = leaves
@@ -999,7 +999,7 @@ mod tests {
         N: InnerNode<PREFIX_LEN, Key = Box<[u8]>, Value = ()>,
     {
         let mut leaves: Vec<LeafNode<Box<[u8]>, (), PREFIX_LEN>> = (0..num_children)
-            .map(|_| LeafNode::with_no_siblings(vec![].into(), ()))
+            .map(|_| LeafNode::new(vec![].into(), ()))
             .collect();
 
         let leaf_pointers: Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>> = leaves
@@ -1039,7 +1039,7 @@ mod tests {
         N: InnerNode<PREFIX_LEN, Key = Box<[u8]>, Value = ()>,
     {
         let mut leaves: Vec<LeafNode<Box<[u8]>, (), PREFIX_LEN>> = (0..num_children)
-            .map(|_| LeafNode::with_no_siblings(vec![].into(), ()))
+            .map(|_| LeafNode::new(vec![].into(), ()))
             .collect();
 
         let leaf_pointers: Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>> = leaves
@@ -1073,7 +1073,7 @@ mod tests {
         );
 
         let mut leaves: Vec<LeafNode<Box<[u8]>, (), PREFIX_LEN>> = (0..num_children)
-            .map(|_| LeafNode::with_no_siblings(vec![].into(), ()))
+            .map(|_| LeafNode::new(vec![].into(), ()))
             .collect();
 
         let leaf_pointers: Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>> = leaves
@@ -1131,7 +1131,7 @@ mod tests {
 
         let mut leaves: Vec<LeafNode<Box<[u8]>, (), PREFIX_LEN>> = child_keys
             .iter()
-            .map(|_| LeafNode::with_no_siblings(vec![].into(), ()))
+            .map(|_| LeafNode::new(vec![].into(), ()))
             .collect();
 
         let leaf_pointers: Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>> = leaves

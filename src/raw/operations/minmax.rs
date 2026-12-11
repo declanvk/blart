@@ -52,7 +52,8 @@ mod tests {
 
     use crate::{
         raw::{
-            LeafNode, NodePtr, OpaqueNodePtr, deallocate_tree, maximum_unchecked, minimum_unchecked,
+            LeafNode, LinkedOpaqueNodePtr, NodePtr, OpaqueNodePtr, deallocate_tree,
+            maximum_unchecked, minimum_unchecked,
         },
         testing::{generate_key_fixed_length, generate_keys_skewed, insert_unchecked},
     };
@@ -60,7 +61,7 @@ mod tests {
     #[test]
     fn leaf_tree_min_max_same() {
         let root: OpaqueNodePtr<Box<[i32; 4]>, String, 16> = NodePtr::allocate_node_ptr(
-            LeafNode::with_no_siblings(Box::new([1, 2, 3, 4]), "1234".to_string()),
+            LeafNode::new(Box::new([1, 2, 3, 4]), "1234".to_string()),
             &Global,
         )
         .to_opaque();
@@ -83,7 +84,7 @@ mod tests {
         };
 
         let mut keys = generate_key_fixed_length([VALUE_STOPS; 3]);
-        let mut root: OpaqueNodePtr<[u8; 3], usize, 16> = NodePtr::allocate_node_ptr(
+        let mut root: LinkedOpaqueNodePtr<[u8; 3], usize, 16> = NodePtr::allocate_node_ptr(
             LeafNode::with_no_siblings(keys.next().unwrap(), 0),
             &Global,
         )
@@ -116,7 +117,7 @@ mod tests {
     fn skewed_tree_min_max() {
         let mut keys = generate_keys_skewed(12);
 
-        let mut root: OpaqueNodePtr<Box<[u8]>, usize, 16> = NodePtr::allocate_node_ptr(
+        let mut root: LinkedOpaqueNodePtr<Box<[u8]>, usize, 16> = NodePtr::allocate_node_ptr(
             LeafNode::with_no_siblings(keys.next().unwrap(), 0),
             &Global,
         )

@@ -4,7 +4,10 @@ use core::alloc::Allocator;
 use super::{DEFAULT_PREFIX_LEN, OccupiedEntry, SubtreeIter, SubtreeIterMut, TreeMap, VacantEntry};
 use crate::{
     AsBytes,
-    raw::{ConcreteNodePtr, DeletePoint, LeafNode, NodePtr, OverwritePoint, PrefixInsertPoint},
+    raw::{
+        ConcreteNodePtr, DeletePoint, LinkedLeafNode, LinkedLeafValue, NodePtr, OverwritePoint,
+        PrefixInsertPoint,
+    },
 };
 
 /// A view into an occupied subtree in a [`TreeMap`].
@@ -20,7 +23,7 @@ pub struct InnerOccupiedEntry<
 > {
     pub(crate) map: &'a mut TreeMap<K, V, PREFIX_LEN, A>,
     pub(crate) key: K,
-    pub(crate) overwrite_point: OverwritePoint<K, V, PREFIX_LEN>,
+    pub(crate) overwrite_point: OverwritePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
 }
 
 // SAFETY: This struct contains a `&mut TreeMap<K, V>` which mean `K` and `V`
@@ -41,7 +44,7 @@ impl<'a, K, V, const PREFIX_LEN: usize, A: Allocator> InnerOccupiedEntry<'a, K, 
 where
     K: AsBytes,
 {
-    fn get_leaf(&self) -> Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> {
+    fn get_leaf(&self) -> Option<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>> {
         match self.overwrite_point.overwrite_point.to_node_ptr() {
             ConcreteNodePtr::LeafNode(leaf) => Some(leaf),
             _ => None,
@@ -53,7 +56,7 @@ where
     pub fn get(&self) -> Option<&V> {
         // SAFETY: This is safe because `Self` has a shared reference
         // so it's safe to generate a shared reference from this shared reference
-        unsafe { self.get_leaf().map(|f| f.as_value_ref()) }
+        unsafe { self.get_leaf().map(|f| f.as_linked_value_ref()) }
     }
 
     /// Gets a mutable reference to the underlying value if there is only a
@@ -61,7 +64,7 @@ where
     pub fn get_mut(&mut self) -> Option<&mut V> {
         // SAFETY: This is safe because `Self` has a mutable reference
         // so it's safe to generate a mutable reference from this mutable reference
-        unsafe { self.get_leaf().map(|f| f.as_value_mut()) }
+        unsafe { self.get_leaf().map(|f| f.as_linked_value_mut()) }
     }
 
     /// Gets a reference to the underlying key if there is only a singular
@@ -73,7 +76,7 @@ where
     /// Gets a reference to the underlying key and a mutable reference to the
     /// value if there is only a singular underlying entry.
     pub fn get_key_value_mut(&mut self) -> Option<(&K, &mut V)> {
-        unsafe { self.get_leaf().map(|f| f.as_key_ref_value_mut()) }
+        unsafe { self.get_leaf().map(|f| f.as_linked_key_ref_value_mut()) }
     }
 
     /// Returns a reference to the key that will overwrite the underlying

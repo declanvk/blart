@@ -6,8 +6,9 @@ use core::alloc::Allocator;
 use crate::{
     AsBytes,
     raw::{
-        ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNodeCommon, LeafNode, Node, NodePtr,
-        OpaqueNodePtr, deallocate_tree, match_concrete_inner_node_ptr, match_concrete_node_ptr,
+        ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNodeCommon, LinkedLeafNode,
+        LinkedOpaqueNodePtr, Node, NodePtr, OpaqueNodePtr, deallocate_tree,
+        match_concrete_inner_node_ptr, match_concrete_node_ptr,
     },
 };
 
@@ -15,11 +16,11 @@ use crate::{
 #[derive(Debug)]
 pub struct CloneResult<K, V, const PREFIX_LEN: usize> {
     /// The new root node of the trie
-    pub root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    pub root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
     /// The first leaf in the trie, aka the leaf with the minimum key
-    pub min_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    pub min_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
     /// The last leaf in the trie, aka the leaf with the maximum key
-    pub max_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    pub max_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
 }
 
 /// Drop guard that deallocates a partially-cloned trie if a user-provided
@@ -74,7 +75,7 @@ pub unsafe fn clone_unchecked<
     A: Allocator,
     const PREFIX_LEN: usize,
 >(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
 ) -> CloneResult<K, V, PREFIX_LEN> {
     /// Update the current parent node with the newly cloned child, inserting it
@@ -190,18 +191,17 @@ pub unsafe fn clone_unchecked<
     }
 
     // (expected number of children, Pointer to inner node)
-    let mut unfinished_nodes_stack: Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>)> =
-        Vec::new();
+    let mut unfinished_nodes_stack = Vec::new();
     // (Key byte of this node, node pointer)
-    let mut dfs_stack: Vec<ChildEdge<K, V, PREFIX_LEN>> = Vec::new();
+    let mut dfs_stack = Vec::new();
 
     // Guard deallocates partial root on unwinding
     let mut guard = PartialCloneGuard {
         new_root_node: None,
         alloc,
     };
-    let mut first_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
-    let mut previous_leaf: Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>> = None;
+    let mut first_leaf: Option<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>> = None;
+    let mut previous_leaf: Option<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>> = None;
 
     // We're okay to fabricate a key_byte for the root, since it will never be
     // inserted into a parent node
@@ -232,7 +232,7 @@ pub unsafe fn clone_unchecked<
                 if let Some(previous_ptr) = previous_leaf {
                     // SAFETY: The `clone_unchecked` safety comment covers other mutable references
                     // to the original trie
-                    unsafe { LeafNode::insert_after(new_leaf_ptr, previous_ptr) };
+                    unsafe { LinkedLeafNode::insert_after(new_leaf_ptr, previous_ptr) };
                 }
                 previous_leaf = Some(new_leaf_ptr);
                 let _ = first_leaf.get_or_insert(new_leaf_ptr);

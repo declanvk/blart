@@ -2,7 +2,7 @@ use alloc::{alloc::Global, boxed::Box, vec::Vec};
 
 use super::*;
 use crate::{
-    raw::{NodeType, deallocate_tree, search_unchecked},
+    raw::{LinkedLeafValue, NodeType, deallocate_tree, search_unchecked},
     testing::{
         PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix, generate_keys_skewed,
         setup_tree_from_entries,
@@ -28,7 +28,7 @@ fn keys(raw: &[&[u8]]) -> Vec<Key> {
 /// # Safety
 ///  - The tree must not be mutated for the duration of this function.
 unsafe fn collect_keys<const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<Key, usize, PREFIX_LEN>,
+    root: LinkedOpaqueNodePtr<Key, usize, PREFIX_LEN>,
 ) -> Vec<Key> {
     let mut keys = Vec::new();
     // SAFETY: Covered by the safety requirements of this function
@@ -37,7 +37,7 @@ unsafe fn collect_keys<const PREFIX_LEN: usize>(
         // SAFETY: Covered by the safety requirements of this function
         let leaf = unsafe { leaf_ptr.as_ref() };
         keys.push(leaf.key_ref().clone());
-        current = leaf.next;
+        current = leaf.value_ref().next;
     }
     keys
 }
@@ -49,7 +49,7 @@ unsafe fn collect_keys<const PREFIX_LEN: usize>(
 ///  - The tree must not be mutated for the duration of this function.
 #[track_caller]
 unsafe fn check_side<const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<Key, usize, PREFIX_LEN>,
+    root: LinkedOpaqueNodePtr<Key, usize, PREFIX_LEN>,
     expected: &[Key],
 ) {
     // SAFETY: Covered by the safety requirements of this function
@@ -74,14 +74,14 @@ unsafe fn check_side<const PREFIX_LEN: usize>(
 fn check_split_off_with<const PREFIX_LEN: usize>(
     keys: &[Key],
     split_key: &[u8],
-    inspect: impl FnOnce(&SplitOffResult<Key, usize, PREFIX_LEN>),
+    inspect: impl FnOnce(&SplitOffResult<Key, LinkedLeafValue<Key, usize, PREFIX_LEN>, PREFIX_LEN>),
 ) -> SplitShape {
     let mut sorted = keys.to_vec();
     sorted.sort();
     let (expected_left, expected_right): (Vec<_>, Vec<_>) =
         sorted.into_iter().partition(|key| key.as_ref() < split_key);
 
-    let root: OpaqueNodePtr<Key, usize, PREFIX_LEN> =
+    let root: LinkedOpaqueNodePtr<Key, usize, PREFIX_LEN> =
         setup_tree_from_entries(keys.iter().cloned().zip(0..));
 
     // SAFETY: The tree was just created, so there are no other references to it
@@ -161,7 +161,7 @@ fn check_split_off<const PREFIX_LEN: usize>(keys: &[Key], split_key: &[u8]) -> S
 
 /// Read the prefix length and stored prefix bytes of the left root of a normal split.
 fn left_root_prefix<const PREFIX_LEN: usize>(
-    result: &SplitOffResult<Key, usize, PREFIX_LEN>,
+    result: &SplitOffResult<Key, LinkedLeafValue<Key, usize, PREFIX_LEN>, PREFIX_LEN>,
 ) -> (usize, Vec<u8>) {
     let SplitOffResult::NormalSplit { less_than_root, .. } = result else {
         panic!("expected a normal split, got {result:?}");

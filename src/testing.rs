@@ -10,7 +10,7 @@ use core::mem::ManuallyDrop;
 #[cfg(test)]
 use crate::{
     AsBytes, TreeMap,
-    raw::{InsertPrefixError, InsertResult, OpaqueNodePtr},
+    raw::{InsertPrefixError, InsertResult, LinkedLeafValue, LinkedOpaqueNodePtr},
 };
 
 /// This function swaps the elements of a 2-tuple.
@@ -332,12 +332,13 @@ pub fn generate_key_with_prefix<const KEY_LENGTH: usize>(
 
 #[cfg(test)]
 pub(crate) unsafe fn insert_unchecked<'a, K, V, const PREFIX_LEN: usize>(
-    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
     key: K,
     value: V,
-) -> Result<InsertResult<'a, K, V, PREFIX_LEN>, InsertPrefixError>
+) -> Result<InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>, InsertPrefixError>
 where
     K: AsBytes + 'a,
+    V: 'a,
 {
     use crate::raw::search_for_insert_point;
 
@@ -348,7 +349,7 @@ where
 #[cfg(test)]
 pub(crate) fn setup_tree_from_entries<K, V, const PREFIX_LEN: usize>(
     entries_it: impl Iterator<Item = (K, V)>,
-) -> OpaqueNodePtr<K, V, PREFIX_LEN>
+) -> LinkedOpaqueNodePtr<K, V, PREFIX_LEN>
 where
     K: AsBytes,
 {

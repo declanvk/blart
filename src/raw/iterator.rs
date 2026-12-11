@@ -1,8 +1,8 @@
 use core::{alloc::Allocator, fmt};
 
-use super::{LeafNode, NodePtr};
+use super::{LinkedLeafNode, NodePtr};
 
-type LeafPtr<K, V, const PREFIX_LEN: usize> = NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>;
+type LeafPtr<K, V, const PREFIX_LEN: usize> = NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>;
 
 struct RawIteratorInner<K, V, const PREFIX_LEN: usize> {
     start: LeafPtr<K, V, PREFIX_LEN>,
@@ -102,7 +102,7 @@ impl<K, V, const PREFIX_LEN: usize> RawIterator<K, V, PREFIX_LEN> {
                     // PANIC SAFETY: `start` and `end` are different, and `start` is before `end`,
                     // so `start` is not the last leaf. If the caller passed `start` after `end`
                     // this can panic, which is the intended outcome (see `RawIterator::new`).
-                    *start = start_leaf.next.unwrap();
+                    *start = start_leaf.value_ref().next.unwrap();
                 }
 
                 Some(next)
@@ -136,7 +136,7 @@ impl<K, V, const PREFIX_LEN: usize> RawIterator<K, V, PREFIX_LEN> {
                     // PANIC SAFETY: `start` and `end` are different, and `start` is before `end`,
                     // so `end` is not the first leaf. If the caller passed `start` after `end`
                     // this can panic, which is the intended outcome (see `RawIterator::new`).
-                    *end = end_leaf.previous.unwrap();
+                    *end = end_leaf.value_ref().previous.unwrap();
                 }
 
                 Some(next_back)
@@ -189,8 +189,8 @@ where
                 let new_mut = unsafe { new.as_mut() };
                 // SAFETY: raw.end is unique here
                 let prev_mut = unsafe { raw.end.as_mut() };
-                prev_mut.next = Some(new);
-                new_mut.previous = Some(raw.end);
+                prev_mut.value_mut().next = Some(new);
+                new_mut.value_mut().previous = Some(raw.end);
                 raw.end = new;
             } else {
                 guard.raw = Some(RawIteratorInner {

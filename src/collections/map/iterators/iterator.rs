@@ -117,7 +117,7 @@ gen_iter!(
     Iter,
     &'a TreeMap<K, V, PREFIX_LEN, A>,
     (&'a K, &'a V),
-    as_key_value_ref
+    as_linked_key_value_ref
 );
 
 impl<K, V, const PREFIX_LEN: usize, A> Clone for Iter<'_, K, V, PREFIX_LEN, A>
@@ -167,7 +167,7 @@ gen_iter!(
     IterMut,
     &'a mut TreeMap<K, V, PREFIX_LEN, A>,
     (&'a K, &'a mut V),
-    as_key_ref_value_mut
+    as_linked_key_ref_value_mut
 );
 
 // SAFETY: This iterator has a mutable reference to the underlying `TreeMap` and
@@ -249,7 +249,7 @@ gen_iter!(
     Values,
     &'a TreeMap<K, V, PREFIX_LEN, A>,
     &'a V,
-    as_value_ref
+    as_linked_value_ref
 );
 
 impl<K, V, const PREFIX_LEN: usize, A> Clone for Values<'_, K, V, PREFIX_LEN, A>
@@ -295,7 +295,7 @@ gen_iter!(
     ValuesMut,
     &'a mut TreeMap<K, V, PREFIX_LEN, A>,
     &'a mut V,
-    as_value_mut
+    as_linked_value_mut
 );
 
 // SAFETY: This iterator has a mutable reference to the underlying `TreeMap` and
