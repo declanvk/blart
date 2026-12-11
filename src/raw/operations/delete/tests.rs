@@ -7,7 +7,7 @@ use alloc::{
 use super::*;
 use crate::{
     TreeMap,
-    raw::{LinkedLeafNode, NodeType, deallocate_tree, search_unchecked},
+    raw::{LinkedLeafNode, LinkedOpaqueNodePtr, NodeType, deallocate_tree, search_unchecked},
     testing::{PrefixExpansion, generate_key_with_prefix, setup_tree_from_entries, swap},
 };
 
