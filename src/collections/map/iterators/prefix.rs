@@ -2,13 +2,13 @@ use alloc::alloc::Global;
 use core::{alloc::Allocator, iter::FusedIterator};
 
 use super::{
-    InnerNodeSearchResult, InnerNodeSearchResultReason, TerminatingNodeSearchResult,
+    InnerNodeSearchResult, InnerNodeSearchResultReason, RawIterator, TerminatingNodeSearchResult,
     find_terminating_node,
 };
 use crate::{
     AsBytes, TreeMap,
     map::{DEFAULT_PREFIX_LEN, NonEmptyTree},
-    raw::{RawIterator, maximum_unchecked, minimum_unchecked},
+    raw::{maximum_unchecked, minimum_unchecked},
 };
 
 macro_rules! implement_prefix_iter {

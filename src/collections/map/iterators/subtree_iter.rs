@@ -1,10 +1,11 @@
 use alloc::alloc::Global;
 use core::{alloc::Allocator, iter::FusedIterator, marker::PhantomData};
 
+use super::RawIterator;
 use crate::{
     AsBytes, TreeMap,
     map::DEFAULT_PREFIX_LEN,
-    raw::{LinkedOpaqueNodePtr, RawIterator, maximum_unchecked, minimum_unchecked},
+    raw::{LinkedOpaqueNodePtr, maximum_unchecked, minimum_unchecked},
 };
 
 macro_rules! implement_prefix_iter {

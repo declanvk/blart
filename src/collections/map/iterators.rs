@@ -1,3 +1,6 @@
+mod raw_iterator;
+use raw_iterator::RawIterator;
+
 mod iterator;
 pub use iterator::*;
 
