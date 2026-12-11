@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased] - ReleaseDate
 
+### Removed
+
+- Removed `TreeMap::{into_raw, into_raw_with_allocator, from_raw, from_raw_unchecked, from_raw_in, from_raw_in_unchecked}`,
+  these had no practical purpose, since they required the user to also unlock
+  lots of the internals of the crate.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added

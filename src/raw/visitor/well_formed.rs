@@ -409,6 +409,7 @@ where
     ///
     /// # Errors
     ///  - Returns an error if the given tree is not well-formed.
+    #[cfg(test)]
     pub(crate) unsafe fn check_tree(
         tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
@@ -416,12 +417,10 @@ where
         unsafe { Self::check_tree_inner(tree, true) }
     }
 
-    /// See [`check_tree`][Self::check_tree], `check_keys` controls whether to
-    /// run the checks that call [`AsBytes::as_bytes`].
+    /// Traverse the given tree and check that it is well-formed. Returns the
+    /// number of leaf nodes in the tree.
     ///
-    /// # Safety
-    ///  - For the duration of this function, the given node and all its children nodes must not be
-    ///    mutated.
+    /// `check_keys` controls whether to run the checks that call [`AsBytes::as_bytes`].
     unsafe fn check_tree_inner(
         tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
         check_keys: bool,
@@ -705,7 +704,7 @@ mod tests {
             41
         );
 
-        unsafe { TreeMap::from_raw(Some(root)).unwrap() };
+        unsafe { crate::raw::deallocate_tree(root, &Global) };
     }
 
     #[test]
