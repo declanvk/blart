@@ -10,9 +10,8 @@ use crate::{
     AsBytes, OpaqueNodePtr,
     raw::{
         ChildEdge, ConcreteInnerNodePtr, InnerNode, InnerNode4, InnerNode16, InnerNode48,
-        InnerNodeCommon, InnerNodeDirect, InnerNodeType, LeafNode, LinkedLeafValue,
-        LinkedOpaqueNodePtr, NodePtr, PrefixMatch, match_concrete_inner_node_ptr,
-        match_concrete_node_ptr,
+        InnerNodeCommon, InnerNodeDirect, InnerNodeType, LeafNode, NodePtr, PrefixMatch,
+        match_concrete_inner_node_ptr, match_concrete_node_ptr,
         operations::{maximum_unchecked, minimum_unchecked},
     },
 };
@@ -31,8 +30,8 @@ use crate::{
 ///     - an inner node whose prefix does not match `key_bytes`. The whole node goes to the left or
 ///       right depending on how its prefix compares to `key_bytes`.
 ///     - an inner node with no child for the next key byte, which is split at that key byte.
-///  2. Cut the leaf linked list between the maximum leaf on the left and the minimum leaf on the
-///     right. If one side is empty, return the tree unchanged instead.
+///  2. Find the maximum leaf on the left and the minimum leaf on the right of the split (see
+///     [`find_split_boundary`]). If one side is empty, return the tree unchanged instead.
 ///  3. Walk back up the path, splitting each inner node into a left and right node (see
 ///     [`split_ancestor`]).
 ///
@@ -56,11 +55,11 @@ use crate::{
 /// This function calls [`AsBytes::as_bytes`] on keys in the tree, which may panic. Those calls all
 /// happen before the tree is modified, so a panic leaves the tree unchanged.
 pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN: usize>(
-    root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
     alloc: &A,
-) -> SplitOffResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
-    let CollectSplitPointResult { path, terminal } = unsafe {
+) -> SplitOffResult<K, V, PREFIX_LEN> {
+    let collect_split = unsafe {
         // SAFETY: There is no concurrent mutation of the tree, covered by the safety requirements
         // of this function
         collect_split_point_nodes(root, key_bytes)
@@ -71,7 +70,7 @@ pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN:
     //
     // SAFETY: The tree has not been modified yet and there is no concurrent mutation, covered by
     // the safety requirements of this function
-    let (max_left, min_right) = unsafe { find_split_boundary(&terminal) };
+    let (max_left, min_right) = unsafe { find_split_boundary(&collect_split) };
     let (max_left, min_right) = match (max_left, min_right) {
         (None, Some(_)) => {
             return SplitOffResult::OnlyGreaterThanOrEqual {
@@ -87,15 +86,7 @@ pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN:
         (None, None) => unreachable!("the tree contains at least one leaf"),
     };
 
-    // Cut the linked list between the two trees
-    //
-    // SAFETY: We have exclusive access to the tree, covered by the safety requirements of this
-    // function. `max_left` and `min_right` are different leaves, and each mutable reference only
-    // lasts for its own statement.
-    unsafe {
-        max_left.as_mut().value_mut().next = None;
-        min_right.as_mut().value_mut().previous = None;
-    }
+    let CollectSplitPointResult { path, terminal } = collect_split;
 
     let (mut left, mut right) = match terminal {
         CollectSplitPointTerminal::Leaf {
@@ -115,10 +106,10 @@ pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN:
         CollectSplitPointTerminal::InnerNodeMissingChild(inner_node_path_elem) => {
             // SAFETY: We have exclusive access to the tree and every node was allocated with
             // `alloc`, covered by the safety requirements of this function. The element was just
-            // built by `collect_split_point_nodes` and the tree has not been restructured since
-            // (only the leaf linked list was cut), so it satisfies the `InnerNodePathElem`
-            // invariants. There is no child on the path, so no slot in the inner node is stale,
-            // and the children are exactly `left_children` plus `right_children`.
+            // built by `collect_split_point_nodes` and the tree has not been modified since, so it
+            // satisfies the `InnerNodePathElem` invariants. There is no child on the path, so no
+            // slot in the inner node is stale, and the children are exactly `left_children` plus
+            // `right_children`.
             let InnerNodeSplit { left, right, pos } =
                 unsafe { inner_node_path_elem.split(key_bytes, None, alloc) };
 
@@ -162,10 +153,8 @@ pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN:
 pub enum SplitOffResult<K, V, const PREFIX_LEN: usize> {
     /// The tree had keys on both sides of the split, and was split into two trees.
     ///
-    /// The leaf linked list was cut between `less_than_root_max_leaf` and
-    /// `greater_than_or_equal_min_leaf`. The minimum leaf of the original tree is now the minimum
-    /// leaf of the less than tree, and the maximum leaf of the original tree is now the maximum
-    /// leaf of the greater than or equal tree.
+    /// `less_than_root_max_leaf` and `greater_than_or_equal_min_leaf` are the two leaves on either
+    /// side of the split, which were adjacent in the original tree.
     NormalSplit {
         /// The root of the tree with all keys less than the split key
         less_than_root: OpaqueNodePtr<K, V, PREFIX_LEN>,
@@ -454,62 +443,82 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for CollectSplitPointTerminal<K, 
 ///
 /// # Safety
 ///  - This function cannot be called concurrently with any mutating operation on the tree that
-///    `terminal` was collected from.
+///    `collect_split` was collected from.
 unsafe fn find_split_boundary<K, V, const PREFIX_LEN: usize>(
-    terminal: &CollectSplitPointTerminal<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
-) -> SplitLeafNodes<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
-    // SAFETY: Covered by the safety requirements of the containing function
-    let from_max_left = |max_left: NodePtr<
-        PREFIX_LEN,
-        LeafNode<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
-    >| {
-        (
-            Some(max_left),
-            unsafe { max_left.as_ref().value_ref() }.next,
-        )
-    };
-    // SAFETY: Covered by the safety requirements of the containing function
-    let from_min_right = |min_right: NodePtr<
-        PREFIX_LEN,
-        LeafNode<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
-    >| {
-        (
-            unsafe { min_right.as_ref().value_ref() }.previous,
-            Some(min_right),
-        )
-    };
+    collect_split: &CollectSplitPointResult<K, V, PREFIX_LEN>,
+) -> SplitLeafNodes<K, V, PREFIX_LEN> {
+    enum Boundary<K, V, const PREFIX_LEN: usize> {
+        Leaf(NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>),
+        Subtree(OpaqueNodePtr<K, V, PREFIX_LEN>),
+        None,
+    }
 
-    match terminal {
+    let CollectSplitPointResult { path, terminal } = collect_split;
+
+    let (terminal_left, terminal_right) = match terminal {
         CollectSplitPointTerminal::Leaf {
             leaf_ptr,
             ordering_to_split_key,
         } => match ordering_to_split_key {
-            Ordering::Less => from_max_left(*leaf_ptr),
-            Ordering::Equal | Ordering::Greater => from_min_right(*leaf_ptr),
+            Ordering::Less => (Boundary::Leaf(*leaf_ptr), Boundary::None),
+            Ordering::Equal | Ordering::Greater => (Boundary::None, Boundary::Leaf(*leaf_ptr)),
         },
         CollectSplitPointTerminal::InnerNodePrefixMismatch {
             inner_node,
             ordering_to_split_key,
         } => match ordering_to_split_key {
-            // SAFETY: Covered by the safety requirements of the containing function
-            Ordering::Less => from_max_left(unsafe { maximum_unchecked(inner_node.to_opaque()) }),
+            Ordering::Less => (Boundary::Subtree(inner_node.to_opaque()), Boundary::None),
             Ordering::Equal | Ordering::Greater => {
-                // SAFETY: Covered by the safety requirements of the containing function
-                from_min_right(unsafe { minimum_unchecked(inner_node.to_opaque()) })
+                (Boundary::None, Boundary::Subtree(inner_node.to_opaque()))
             },
         },
-        CollectSplitPointTerminal::InnerNodeMissingChild(elem) => {
-            if let Some((_, child)) = elem.left_children.last() {
-                // SAFETY: Covered by the safety requirements of the containing function
-                from_max_left(unsafe { maximum_unchecked(*child) })
-            } else if let Some((_, child)) = elem.right_children.first() {
-                // SAFETY: Covered by the safety requirements of the containing function
-                from_min_right(unsafe { minimum_unchecked(*child) })
-            } else {
-                unreachable!("inner node must have at least one child")
-            }
+        CollectSplitPointTerminal::InnerNodeMissingChild(elem) => (
+            elem.left_children
+                .last()
+                .map_or(Boundary::None, |(_, child)| Boundary::Subtree(*child)),
+            elem.right_children
+                .first()
+                .map_or(Boundary::None, |(_, child)| Boundary::Subtree(*child)),
+        ),
+    };
+
+    let left_split = match terminal_left {
+        Boundary::Leaf(leaf_node_ptr) => Some(leaf_node_ptr),
+        Boundary::Subtree(child) => {
+            // SAFETY: node pointer belongs to the tree (sourced from somewhere along path) and
+            // there is no concurrent mutation (by the caller safety requirements).
+            Some(unsafe { maximum_unchecked(child) })
         },
-    }
+        Boundary::None => path
+            .iter()
+            .rev()
+            .find_map(|elem| elem.left_children.last())
+            .map(|(_, child)| {
+                // SAFETY: node pointer belongs to the tree (sourced from somewhere along path) and
+                // there is no concurrent mutation (by the caller safety requirements).
+                unsafe { maximum_unchecked(*child) }
+            }),
+    };
+
+    let right_split = match terminal_right {
+        Boundary::Leaf(leaf_node_ptr) => Some(leaf_node_ptr),
+        Boundary::Subtree(child) => {
+            // SAFETY: node pointer belongs to the tree (sourced from somewhere along path) and
+            // there is no concurrent mutation (by the caller safety requirements).
+            Some(unsafe { minimum_unchecked(child) })
+        },
+        Boundary::None => path
+            .iter()
+            .rev()
+            .find_map(|elem| elem.right_children.first())
+            .map(|(_, child)| {
+                // SAFETY: node pointer belongs to the tree (sourced from somewhere along path) and
+                // there is no concurrent mutation (by the caller safety requirements).
+                unsafe { minimum_unchecked(*child) }
+            }),
+    };
+
+    (left_split, right_split)
 }
 
 type SplitLeafNodes<K, V, const PREFIX_LEN: usize> = (
