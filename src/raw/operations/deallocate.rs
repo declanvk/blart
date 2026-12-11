@@ -1,29 +1,7 @@
 use alloc::vec::Vec;
 use core::alloc::Allocator;
 
-use crate::raw::{
-    InnerNode, LeafNode, NodePtr, OpaqueNodePtr, RawIterator, match_concrete_node_ptr,
-};
-
-/// Deallocate all the leaf nodes in the linked list starting that are within
-/// the given iterator.
-///
-/// # Safety
-///  - This function must only be called once for this `start` node and all following leaf nodes in
-///    the linked list, otherwise a double-free could result.
-///  - This function should not be called concurrently with any read of the tree, otherwise it could
-///    result in a use-after-free.
-///  - `alloc` must be the same allocator which was used to allocate all the leaves of the tree.
-pub unsafe fn deallocate_leaves<K, V, const PREFIX_LEN: usize, A: Allocator>(
-    mut leaf_range: RawIterator<K, V, PREFIX_LEN>,
-    alloc: &A,
-) {
-    // SAFETY: Covered by function safety doc
-    while let Some(leaf_ptr) = unsafe { leaf_range.next() } {
-        // SAFETY: Covered by function safety doc
-        let _ = unsafe { NodePtr::deallocate_node_ptr(leaf_ptr, alloc) };
-    }
-}
+use crate::raw::{InnerNode, LeafNode, NodePtr, OpaqueNodePtr, match_concrete_node_ptr};
 
 /// Deallocate the given node and all children of the given node except for
 /// leaf nodes.

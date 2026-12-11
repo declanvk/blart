@@ -1,7 +1,8 @@
 use alloc::alloc::Global;
 use core::{alloc::Allocator, iter::FusedIterator};
 
-use crate::{TreeMap, map::DEFAULT_PREFIX_LEN, raw::RawIterator};
+use super::RawIterator;
+use crate::{TreeMap, map::DEFAULT_PREFIX_LEN};
 
 macro_rules! gen_iter {
     (
