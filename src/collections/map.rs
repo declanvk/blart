@@ -7,23 +7,19 @@ use core::{
     borrow::Borrow,
     fmt::Debug,
     hash::Hash,
-    mem::{self, ManuallyDrop},
+    mem,
     ops::{Index, RangeBounds},
     panic::UnwindSafe,
-    ptr,
 };
 
-#[cfg(feature = "std")]
-use crate::visitor::{MalformedTreeError, WellFormedChecker};
 use crate::{
     AsBytes, NoPrefixesBytes,
     raw::{
         CloneResult, DeletePoint, DeleteResult, InsertKind, InsertPoint, InsertPrefixError,
-        InsertResult, LeafNode, NodePtr, OpaqueNodePtr, PrefixInsertPoint, RawIterator,
-        SplitOffResult, clone_unchecked, deallocate_tree, find_maximum_to_delete,
-        find_minimum_to_delete, maximum_unchecked, minimum_unchecked, prefix_search_unchecked,
-        search_for_delete_point, search_for_insert_point, search_for_prefix_insert_point,
-        search_unchecked, split_off_unchecked,
+        InsertResult, LeafNode, NodePtr, OpaqueNodePtr, PrefixInsertPoint, SplitOffResult,
+        clone_unchecked, deallocate_tree, find_maximum_to_delete, find_minimum_to_delete,
+        prefix_search_unchecked, search_for_delete_point, search_for_insert_point,
+        search_for_prefix_insert_point, search_unchecked, split_off_unchecked,
     },
     rust_nightly_apis::hasher_write_length_prefix,
 };
@@ -129,86 +125,6 @@ impl<K, V, const PREFIX_LEN: usize> TreeMap<K, V, PREFIX_LEN> {
             alloc: Global,
         }
     }
-
-    /// Constructs a [`TreeMap`] from a raw node pointer.
-    ///
-    /// # Safety
-    ///
-    ///  - The raw pointer must have been previously returned by a call to
-    ///    [`TreeMap::into_raw_with_allocator`] or [`TreeMap::into_raw`].
-    ///     - The allocator of the previous tree must have been the "default" allocator named
-    ///       `Global`.
-    ///  - The given `root` pointer must be unique and there are no other pointers into the tree.
-    ///  - `root` must be a pointer to a well formed tree.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use blart::TreeMap;
-    ///
-    /// let mut map = TreeMap::<Box<[u8]>, char>::new();
-    ///
-    /// map.try_insert(Box::new([1, 2, 3]), 'a').unwrap();
-    /// assert_eq!(map.len(), 1);
-    ///
-    /// let root = TreeMap::into_raw(map);
-    /// assert!(root.is_some());
-    ///
-    /// // SAFETY: The root pointer came directly from the `into_raw` result.
-    /// let _map = unsafe { TreeMap::from_raw_unchecked(root) };
-    /// ```
-    pub unsafe fn from_raw_unchecked(root: Option<OpaqueNodePtr<K, V, PREFIX_LEN>>) -> Self
-    where
-        K: AsBytes,
-    {
-        // SAFETY: The safety requirement of `from_raw_in` are a superset of the ones on
-        // `from_raw`.
-        unsafe { Self::from_raw_in_unchecked(root, Global) }
-    }
-
-    #[cfg(feature = "std")]
-    /// Constructs a [`TreeMap`] from a raw node pointer.
-    ///
-    /// # Safety
-    ///
-    ///  - The raw pointer must have been previously returned by a call to
-    ///    [`TreeMap::into_raw_with_allocator`] or [`TreeMap::into_raw`].
-    ///     - The allocator of the previous tree must have been the "default" allocator named
-    ///       `Global`.
-    ///  - The given `root` pointer must be unique and there are no other pointers into the tree.
-    ///
-    /// # Errors
-    ///
-    /// This function runs a series of checks to ensure that the returned tree
-    /// is well-formed. See [`WellFormedChecker`] for details on the
-    /// requirements.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use blart::TreeMap;
-    ///
-    /// let mut map = TreeMap::<Box<[u8]>, char>::new();
-    ///
-    /// map.try_insert(Box::new([1, 2, 3]), 'a').unwrap();
-    /// assert_eq!(map.len(), 1);
-    ///
-    /// let root = TreeMap::into_raw(map);
-    /// assert!(root.is_some());
-    ///
-    /// // SAFETY: The root pointer came directly from the `into_raw` result.
-    /// let _map = unsafe { TreeMap::from_raw(root) }.unwrap();
-    /// ```
-    pub unsafe fn from_raw(
-        root: Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-    ) -> Result<Self, MalformedTreeError<K, V, PREFIX_LEN>>
-    where
-        K: AsBytes,
-    {
-        // SAFETY: The safety requirement of `from_raw_in` are a superset of the ones on
-        // `from_raw`.
-        unsafe { Self::from_raw_in(root, Global) }
-    }
 }
 
 impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
@@ -278,203 +194,6 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
 
             self.num_entries = 0;
             self.state = None;
-        }
-    }
-
-    /// Consume the tree, returning a raw pointer to the root node.
-    ///
-    /// If the results is `None`, this means the tree is empty.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use blart::TreeMap;
-    ///
-    /// let mut map = TreeMap::<Box<[u8]>, char>::new();
-    ///
-    /// map.try_insert(Box::new([1, 2, 3]), 'a').unwrap();
-    /// assert_eq!(map.len(), 1);
-    ///
-    /// let root = TreeMap::into_raw(map);
-    /// assert!(root.is_some());
-    ///
-    /// // SAFETY: The root pointer came directly from the `into_raw` result.
-    /// let _map = unsafe { TreeMap::from_raw_unchecked(root) };
-    /// ```
-    pub fn into_raw(tree: Self) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
-        Self::into_raw_with_allocator(tree).0
-    }
-
-    /// Consume the tree, returning a raw pointer to the root node and the
-    /// allocator of the tree.
-    ///
-    /// If the results is `None`, this means the tree is empty.
-    ///
-    /// # Examples
-    ///
-    /// ```rust
-    /// use blart::TreeMap;
-    ///
-    /// let mut map = TreeMap::<Box<[u8]>, char>::new();
-    ///
-    /// map.try_insert(Box::new([1, 2, 3]), 'a').unwrap();
-    /// assert_eq!(map.len(), 1);
-    ///
-    /// let (root, alloc) = TreeMap::into_raw_with_allocator(map);
-    /// assert!(root.is_some());
-    ///
-    /// // SAFETY: The root pointer came directly from the `into_raw` result.
-    /// let _map = unsafe { TreeMap::from_raw_in_unchecked(root, alloc) };
-    /// ```
-    pub fn into_raw_with_allocator(tree: Self) -> (Option<OpaqueNodePtr<K, V, PREFIX_LEN>>, A) {
-        // We need this `ManuallyDrop` so that the `TreeMap::drop` is not called.
-        // Since the `root` field is `Copy`, it can be moved out of the tree without
-        // inhibiting `Drop`
-        let tree = ManuallyDrop::new(tree);
-        // SAFETY: Since we're reading from an `&A` that was coerced to a `*const A` we
-        // know that the pointer is valid for reads, properly aligned, and properly
-        // initialized.
-        //
-        // Also this is safe from a double-free since we're using `ManuallyDrop` to
-        // inhibit the first copy of `A` (in the `tree` value) from doing anything.
-        let alloc = unsafe { ptr::read(&raw const tree.alloc) };
-        let root = tree.state.as_ref().map(|state| state.root);
-
-        (root, alloc)
-    }
-
-    /// Constructs a [`TreeMap`] from a raw node pointer and the given
-    /// allocator.
-    ///
-    /// # Safety
-    ///
-    ///  - The raw pointer must have been previously returned by a call to
-    ///    [`TreeMap::into_raw_with_allocator`] or [`TreeMap::into_raw`] with a known allocator.
-    ///  - The given `root` pointer must be unique and there are no other pointers into the tree.
-    ///  - The given `alloc` must have been used to allocate all of the nodes referenced by the
-    ///    given `root` pointer.
-    ///  - `root` must be a pointer to a well formed tree.
-    pub unsafe fn from_raw_in_unchecked(
-        root: Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-        alloc: A,
-    ) -> Self
-    where
-        K: AsBytes,
-    {
-        match root {
-            Some(root) => {
-                let (min_leaf, max_leaf) =
-                    // SAFETY: The safety doc of this function guarantees the uniqueness of the
-                    // `root` pointer, which means we won't have any other mutations
-                    unsafe { (minimum_unchecked(root), maximum_unchecked(root)) };
-                // SAFETY: satisfied by minimum_unchecked and maximum unchecked.
-                let mut raw_iter = unsafe { RawIterator::new(min_leaf, max_leaf) };
-                let mut num_entries = 0;
-                // SAFETY: The safety doc of this function guarantees no concurrent access.
-                while unsafe { raw_iter.next() }.is_some() {
-                    num_entries += 1;
-                }
-
-                Self {
-                    state: Some(NonEmptyTree {
-                        root,
-                        min_leaf,
-                        max_leaf,
-                    }),
-                    num_entries,
-                    alloc,
-                }
-            },
-            None => Self::with_prefix_len_in(alloc),
-        }
-    }
-
-    #[cfg(feature = "std")]
-    /// Constructs a [`TreeMap`] from a raw node pointer and the given
-    /// allocator.
-    ///
-    /// # Safety
-    ///
-    ///  - The raw pointer must have been previously returned by a call to
-    ///    [`TreeMap::into_raw_with_allocator`] or [`TreeMap::into_raw`] with a known allocator.
-    ///  - The given `root` pointer must be unique and there are no other pointers into the tree.
-    ///  - The given `alloc` must have been used to allocate all of the nodes referenced by the
-    ///    given `root` pointer.
-    ///
-    /// # Errors
-    ///
-    /// This function runs a series of checks to ensure that the returned tree
-    /// is well-formed. See [`WellFormedChecker`] for details on the
-    /// requirements.
-    ///
-    /// # Examples
-    ///
-    /// Using the [`TreeMap::into_raw`] function to get the root node pointer:
-    ///
-    /// ```rust
-    /// use blart::{TreeMap, map::DEFAULT_PREFIX_LEN};
-    /// use std::alloc::System;
-    ///
-    /// let mut map = TreeMap::<Box<[u8]>, char, DEFAULT_PREFIX_LEN, _>::new_in(System);
-    ///
-    /// map.try_insert(Box::new([1, 2, 3]), 'a').unwrap();
-    /// assert_eq!(map.len(), 1);
-    /// assert!(matches!(map.allocator(), &System));
-    ///
-    /// let root = TreeMap::into_raw(map);
-    /// assert!(root.is_some());
-    ///
-    /// // SAFETY: The root pointer came directly from the `into_raw` result.
-    /// let _map = unsafe { TreeMap::from_raw_in(root, System) }.unwrap();
-    /// ```
-    ///
-    /// Using the [`TreeMap::into_raw_with_allocator`] function to get the root
-    /// node pointer and allocator:
-    ///
-    /// ```rust
-    /// use blart::TreeMap;
-    ///
-    /// let mut map = TreeMap::<Box<[u8]>, char>::new();
-    ///
-    /// map.try_insert(Box::new([1, 2, 3]), 'a').unwrap();
-    /// assert_eq!(map.len(), 1);
-    ///
-    /// let (root, alloc) = TreeMap::into_raw_with_allocator(map);
-    ///
-    /// assert!(root.is_some());
-    ///
-    /// // SAFETY: The root pointer came directly from the `into_raw` result.
-    /// let _map = unsafe { TreeMap::from_raw_in(root, alloc) }.unwrap();
-    /// ```
-    pub unsafe fn from_raw_in(
-        root: Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-        alloc: A,
-    ) -> Result<Self, MalformedTreeError<K, V, PREFIX_LEN>>
-    where
-        K: AsBytes,
-    {
-        match root {
-            Some(root) => {
-                // SAFETY: The safety doc of this function guarantees the uniqueness of the
-                // `root` pointer, which means we won't have any other mutations
-                let stats = unsafe { WellFormedChecker::check_tree(root)? };
-
-                let (min_leaf, max_leaf) =
-                    // SAFETY: The safety doc of this function guarantees the uniqueness of the
-                // `root` pointer, which means we won't have any other mutations
-                    unsafe { (minimum_unchecked(root), maximum_unchecked(root)) };
-
-                Ok(Self {
-                    state: Some(NonEmptyTree {
-                        root,
-                        min_leaf,
-                        max_leaf,
-                    }),
-                    num_entries: stats.num_leaf,
-                    alloc,
-                })
-            },
-            None => Ok(Self::with_prefix_len_in(alloc)),
         }
     }
 
@@ -3347,15 +3066,11 @@ mod custom_allocator_tests {
         assert_eq!(tree.get(c"abc").unwrap(), &0);
         assert_eq!(tree.get(c"xyz").unwrap(), &1);
 
-        let (root, allocator) = TreeMap::into_raw_with_allocator(tree);
-
         // 1 Node4, 2 LeafNodes
-        // assert_eq!(allocator.alloc_count.get(), 3);
-        // assert_eq!(allocator.dealloc_count.get(), 0);
+        // assert_eq!(tree.allocator().alloc_count.get(), 3);
+        // assert_eq!(tree.allocator().dealloc_count.get(), 0);
 
-        unsafe {
-            deallocate_tree(root.unwrap(), &allocator);
-        }
+        drop(tree);
 
         // Each node alloc and dealloced
         // assert_eq!(allocator.alloc_count.get(), 3);

@@ -4,6 +4,8 @@
 use alloc::alloc::Global;
 use alloc::boxed::Box;
 use core::iter;
+#[cfg(test)]
+use core::mem::ManuallyDrop;
 
 #[cfg(test)]
 use crate::{
@@ -356,7 +358,8 @@ where
         let _ = tree.try_insert(key, value).unwrap();
     }
 
-    TreeMap::into_raw(tree).unwrap()
+    // Leak the tree so that the nodes are not deallocated, the caller takes ownership.
+    ManuallyDrop::new(tree).state.as_ref().unwrap().root
 }
 
 // disabled for miri because the run-time is too large, and this does not test

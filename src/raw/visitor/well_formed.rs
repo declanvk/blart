@@ -409,6 +409,7 @@ where
     ///
     /// # Errors
     ///  - Returns an error if the given tree is not well-formed.
+    #[cfg(test)]
     pub(crate) unsafe fn check_tree(
         tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
@@ -705,7 +706,7 @@ mod tests {
             41
         );
 
-        unsafe { TreeMap::from_raw(Some(root)).unwrap() };
+        unsafe { crate::raw::deallocate_tree(root, &Global) };
     }
 
     #[test]
