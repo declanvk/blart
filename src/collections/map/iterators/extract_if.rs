@@ -4,7 +4,7 @@ use crate::{
     AsBytes,
     collections::map::TreeMap,
     map::{find_leaf_pointer_for_bound, validate_range_bounds},
-    raw::{LeafNode, NodePtr, RawIterator, search_for_delete_point},
+    raw::{LinkedLeafNode, NodePtr, RawIterator, search_for_delete_point},
 };
 
 /// An iterator which uses a closure to determine if an element should be
@@ -106,8 +106,8 @@ where
     /// remove it from the tree.
     fn test_and_remove_leaf(
         &mut self,
-        leaf_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-    ) -> Option<LeafNode<K, V, PREFIX_LEN>> {
+        leaf_ptr: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
+    ) -> Option<LinkedLeafNode<K, V, PREFIX_LEN>> {
         // SAFETY: The leaf node lifetime is scoped to this block and we don't have any
         // other reference to this leaf. Also, we hold a mutable reference to the
         // overall tree, so no concurrent modification or access to the tree is
@@ -116,7 +116,7 @@ where
 
         let should_remove = {
             let (k, v) = leaf_node.entry_mut();
-            (self.pred)(k, v)
+            (self.pred)(k, v.value_mut())
         };
 
         if !should_remove {
@@ -174,7 +174,10 @@ where
             let leaf_ptr = unsafe { self.inner.next()? };
 
             match self.test_and_remove_leaf(leaf_ptr) {
-                Some(leaf) => return Some(leaf.into_entry()),
+                Some(leaf) => {
+                    let (key, value) = leaf.into_entry();
+                    return Some((key, value.into_value()));
+                },
                 None => {
                     continue;
                 },
@@ -197,7 +200,10 @@ where
             let leaf_ptr = unsafe { self.inner.next_back()? };
 
             match self.test_and_remove_leaf(leaf_ptr) {
-                Some(leaf) => return Some(leaf.into_entry()),
+                Some(leaf) => {
+                    let (key, value) = leaf.into_entry();
+                    return Some((key, value.into_value()));
+                },
                 None => {
                     continue;
                 },

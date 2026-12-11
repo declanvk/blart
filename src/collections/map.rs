@@ -16,10 +16,11 @@ use crate::{
     AsBytes, NoPrefixesBytes,
     raw::{
         CloneResult, DeletePoint, DeleteResult, InsertKind, InsertPoint, InsertPrefixError,
-        InsertResult, LeafNode, NodePtr, OpaqueNodePtr, PrefixInsertPoint, SplitOffResult,
-        clone_unchecked, deallocate_tree, find_maximum_to_delete, find_minimum_to_delete,
-        prefix_search_unchecked, search_for_delete_point, search_for_insert_point,
-        search_for_prefix_insert_point, search_unchecked, split_off_unchecked,
+        InsertResult, LeafNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
+        PrefixInsertPoint, SplitOffResult, clone_unchecked, deallocate_tree,
+        find_maximum_to_delete, find_minimum_to_delete, prefix_search_unchecked,
+        search_for_delete_point, search_for_insert_point, search_for_prefix_insert_point,
+        search_unchecked, split_off_unchecked,
     },
     rust_nightly_apis::hasher_write_length_prefix,
 };
@@ -46,9 +47,9 @@ pub struct TreeMap<K, V, const PREFIX_LEN: usize = DEFAULT_PREFIX_LEN, A: Alloca
 }
 
 pub(crate) struct NonEmptyTree<K, V, const PREFIX_LEN: usize> {
-    pub(crate) root: OpaqueNodePtr<K, V, PREFIX_LEN>,
-    min_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
-    max_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+    pub(crate) root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+    min_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
+    max_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
 }
 
 // Need to implement this manually because `NonEmptyTree` contains `NonNull`
@@ -245,8 +246,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // the immutable reference to the `TreeMap`. The memory of the value will not be
             // mutated since it is only owned by the `TreeMap` and there can only be other
             // immutable references at this time (no mutable references to the `TreeMap`).
-            let (key, value) = unsafe { search_result.as_key_value_ref() };
-            Some((key, value))
+            Some(unsafe { search_result.as_linked_key_value_ref() })
         } else {
             None
         }
@@ -305,7 +305,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // pointer because of the existing mutable reference on the `TreeMap`.
             let leaf_node_ref = unsafe { search_result.as_mut() };
 
-            Some(leaf_node_ref.value_mut())
+            Some(leaf_node_ref.value_mut().value_mut())
         } else {
             None
         }
@@ -364,8 +364,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // the immutable reference to the `TreeMap`. The memory of the value will not be
             // mutated since it is only owned by the `TreeMap` and there can only be other
             // immutable references at this time (no mutable references to the `TreeMap`).
-            let (key, value) = unsafe { search_result.as_key_value_ref() };
-            Some((key, value))
+            Some(unsafe { search_result.as_linked_key_value_ref() })
         } else {
             None
         }
@@ -404,8 +403,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // of the mutable reference to the `TreeMap`. The value pointed to by the returned
             // mutable reference will not be accessed (read or written) through any other
             // pointer because of the existing mutable reference on the `TreeMap`.
-            let (key, value) = unsafe { search_result.as_key_ref_value_mut() };
-            Some((key, value))
+            Some(unsafe { search_result.as_linked_key_ref_value_mut() })
         } else {
             None
         }
@@ -444,7 +442,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // pointer because of the existing mutable reference on the `TreeMap`.
             let leaf_node_ref = unsafe { search_result.as_mut() };
 
-            Some(leaf_node_ref.value_mut())
+            Some(leaf_node_ref.value_mut().value_mut())
         } else {
             None
         }
@@ -561,7 +559,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // immutable references at this time (no mutable references to the `TreeMap`).
             let leaf_node_ref = unsafe { state.min_leaf.as_ref() };
 
-            Some(leaf_node_ref.entry_ref())
+            let (key, value) = leaf_node_ref.entry_ref();
+            Some((key, value.value_ref()))
         } else {
             None
         }
@@ -594,7 +593,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // SAFETY: There are no outstanding pointers (besides leaf min/max which are
             // already fixed by `apply_delete_pointer`).
             let delete_result = unsafe { self.apply_delete_point(delete_point) };
-            Some(delete_result.deleted_leaf.into_entry())
+            let (key, value) = delete_result.deleted_leaf.into_entry();
+            Some((key, value.into_value()))
         } else {
             None
         }
@@ -625,7 +625,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // immutable references at this time (no mutable references to the `TreeMap`).
             let leaf_node_ref = unsafe { state.max_leaf.as_ref() };
 
-            Some(leaf_node_ref.entry_ref())
+            let (key, value) = leaf_node_ref.entry_ref();
+            Some((key, value.value_ref()))
         } else {
             None
         }
@@ -658,13 +659,18 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // SAFETY: There are no outstanding pointers (besides leaf min/max which are
             // already fixed by `apply_delete_pointer`).
             let delete_result = unsafe { self.apply_delete_point(delete_point) };
-            Some(delete_result.deleted_leaf.into_entry())
+            let (key, value) = delete_result.deleted_leaf.into_entry();
+            Some((key, value.into_value()))
         } else {
             None
         }
     }
 
-    fn init_tree(&mut self, key: K, value: V) -> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>> {
+    fn init_tree(
+        &mut self,
+        key: K,
+        value: V,
+    ) -> NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>> {
         // Since this is a singleton tree, the single leaf node has no siblings
         let leaf = NodePtr::allocate_node_ptr(LeafNode::with_no_siblings(key, value), &self.alloc);
         let state = NonEmptyTree {
@@ -692,10 +698,10 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
     /// pointers are returned in [`InsertResult`].
     unsafe fn apply_insert_point(
         &mut self,
-        insert_point: InsertPoint<K, V, PREFIX_LEN>,
+        insert_point: InsertPoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
         key: K,
         value: V,
-    ) -> InsertResult<'_, K, V, PREFIX_LEN>
+    ) -> InsertResult<'_, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     where
         K: AsBytes,
     {
@@ -710,10 +716,10 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
 
     fn apply_prefix_insert_point(
         &mut self,
-        insert_point: PrefixInsertPoint<K, V, PREFIX_LEN>,
+        insert_point: PrefixInsertPoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
         key: K,
         value: V,
-    ) -> InsertResult<'_, K, V, PREFIX_LEN>
+    ) -> InsertResult<'_, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     where
         K: AsBytes,
     {
@@ -732,8 +738,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
 
     fn apply_insert_result<'a>(
         &mut self,
-        insert_result: InsertResult<'a, K, V, PREFIX_LEN>,
-    ) -> InsertResult<'a, K, V, PREFIX_LEN>
+        insert_result: InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+    ) -> InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     where
         K: AsBytes,
     {
@@ -745,11 +751,11 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
                     // SAFETY: This call is safe because we have a mutable reference on the tree and
                     // the returned reference is bounded to this block, not returned
                     let new_leaf = unsafe { insert_result.leaf_node_ptr.as_ref() };
-                    if new_leaf.previous.is_none() {
+                    if new_leaf.value_ref().previous.is_none() {
                         state.min_leaf = insert_result.leaf_node_ptr;
                     }
 
-                    if new_leaf.next.is_none() {
+                    if new_leaf.value_ref().next.is_none() {
                         state.max_leaf = insert_result.leaf_node_ptr;
                     }
                 }
@@ -787,8 +793,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
     /// pointers are returned in [`DeleteResult`].
     unsafe fn apply_delete_point(
         &mut self,
-        delete_point: DeletePoint<K, V, PREFIX_LEN>,
-    ) -> DeleteResult<K, V, PREFIX_LEN> {
+        delete_point: DeletePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+    ) -> DeleteResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
         // SAFETY:
         // - The root is sure to not be `None`, since the we somehow got a `DeletePoint`. So the
         //   caller must have checked this. Also, since we have a mutable reference to the tree, no
@@ -804,14 +810,14 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
                 if let Some(new_root) = delete_result.new_root {
                     state.root = new_root;
 
-                    if delete_result.deleted_leaf.previous.is_none() {
-                        state.min_leaf = delete_result.deleted_leaf.next.expect(
+                    if delete_result.deleted_leaf.value_ref().previous.is_none() {
+                        state.min_leaf = delete_result.deleted_leaf.value_ref().next.expect(
                             "this should be Some since this is the non-singleton delete case",
                         );
                     }
 
-                    if delete_result.deleted_leaf.next.is_none() {
-                        state.max_leaf = delete_result.deleted_leaf.previous.expect(
+                    if delete_result.deleted_leaf.value_ref().next.is_none() {
+                        state.max_leaf = delete_result.deleted_leaf.value_ref().previous.expect(
                             "this should be Some since this is the non-singleton delete case",
                         );
                     }
@@ -907,7 +913,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             let insert_point = unsafe { search_for_insert_point(state.root, key.as_bytes()) }?;
             // SAFETY: We're not holding any pointers into the tree that we intend to use
             let insert_result = unsafe { self.apply_insert_point(insert_point, key, value) };
-            Ok(insert_result.existing_leaf.map(|leaf| leaf.into_entry().1))
+            Ok(insert_result
+                .existing_leaf
+                .map(|leaf| leaf.into_entry().1.into_value()))
         } else {
             self.init_tree(key, value);
             Ok(None)
@@ -993,7 +1001,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // SAFETY: There are no outstanding pointers (besides leaf min/max which are
             // already fixed by `apply_delete_pointer`).
             let delete_result = unsafe { self.apply_delete_point(delete_point) };
-            Some(delete_result.deleted_leaf.into_entry())
+            let (key, value) = delete_result.deleted_leaf.into_entry();
+            Some((key, value.into_value()))
         } else {
             None
         }
@@ -1250,8 +1259,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
                                         // access to, and the trees are not modified while these
                                         // references are live.
                                         unsafe {
-                                            left_cursor = left_leaf.as_ref().previous;
-                                            right_cursor = right_leaf.as_ref().next;
+                                            left_cursor = left_leaf.as_ref().value_ref().previous;
+                                            right_cursor = right_leaf.as_ref().value_ref().next;
                                         }
                                         count += 1;
                                     },
@@ -3051,11 +3060,19 @@ mod custom_allocator_tests {
                 core::mem::size_of::<
                     crate::raw::InnerNode4<
                         &core::ffi::CStr,
-                        i32,
+                        crate::raw::LinkedLeafValue<
+                            &core::ffi::CStr,
+                            i32,
+                            { crate::map::DEFAULT_PREFIX_LEN },
+                        >,
                         { crate::map::DEFAULT_PREFIX_LEN },
                     >,
                 >() + (2 * core::mem::size_of::<
-                    crate::raw::LeafNode<&core::ffi::CStr, i32, { crate::map::DEFAULT_PREFIX_LEN }>,
+                    crate::raw::LinkedLeafNode<
+                        &core::ffi::CStr,
+                        i32,
+                        { crate::map::DEFAULT_PREFIX_LEN },
+                    >,
                 >())
             },
         >::new();

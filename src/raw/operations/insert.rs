@@ -6,10 +6,10 @@ use crate::{
     hint::unlikely,
     raw::{
         Descent, DescentEnd, ExplicitMismatch, Header, InnerNode, InnerNode4, InnerNodeCommon,
-        LeafNode, NodePtr, OpaqueNodePtr, Sibling, SkippedPrefixMismatch, TreePath, TreePathSearch,
-        any_leaf, deallocate_tree, leaf_common_prefix_len, locate_skipped_mismatch,
-        match_concrete_node_ptr, maximum_unchecked, minimum_unchecked, optimistic_descent,
-        verify_descent,
+        LeafNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr, OpaqueNodePtr,
+        Sibling, SkippedPrefixMismatch, TreePath, TreePathSearch, any_leaf, deallocate_tree,
+        leaf_common_prefix_len, locate_skipped_mismatch, match_concrete_node_ptr,
+        maximum_unchecked, minimum_unchecked, optimistic_descent, verify_descent,
     },
 };
 
@@ -159,7 +159,7 @@ unsafe fn parent_write_child<K: AsBytes, V, const PREFIX_LEN: usize>(
     })
 }
 
-impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
     /// This function will use [`InsertPoint`] information to insert the given
     /// key-value pair into the trie.
     ///
@@ -177,20 +177,20 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
         key: K,
         value: V,
         alloc: &A,
-    ) -> InsertResult<'a, K, V, PREFIX_LEN>
+    ) -> InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     where
         K: AsBytes + 'a,
         V: 'a,
         A: Allocator,
     {
         fn write_new_child_in_existing_node<'a, K, V, A, const PREFIX_LEN: usize>(
-            inner_node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
-            new_leaf_node: LeafNode<K, V, PREFIX_LEN>,
+            inner_node_ptr: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+            new_leaf_node: LinkedLeafNode<K, V, PREFIX_LEN>,
             new_leaf_key_byte: u8,
             alloc: &A,
         ) -> (
-            OpaqueNodePtr<K, V, PREFIX_LEN>,
-            NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+            LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+            NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
             u8,
         )
         where
@@ -200,16 +200,16 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
         {
             fn write_new_child_in_existing_inner_node<'a, K, V, N, A, const PREFIX_LEN: usize>(
                 inner_node_ptr: NodePtr<PREFIX_LEN, N>,
-                new_leaf_node: LeafNode<K, V, PREFIX_LEN>,
+                new_leaf_node: LinkedLeafNode<K, V, PREFIX_LEN>,
                 new_leaf_key_byte: u8,
                 alloc: &A,
             ) -> (
-                OpaqueNodePtr<K, V, PREFIX_LEN>,
-                NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+                LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+                NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
                 u8,
             )
             where
-                N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+                N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>,
                 K: AsBytes + 'a,
                 V: 'a,
                 A: Allocator,
@@ -219,11 +219,11 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
                 ///   2. Use that sibling leaf node to add the new leaf pointer into the linked list
                 ///      of leaves
                 fn insert_new_leaf_in_linked_list<'a, K, V, N, const PREFIX_LEN: usize>(
-                    new_leaf_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+                    new_leaf_ptr: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
                     inner_node: &mut N,
                     new_leaf_key_byte: u8,
                 ) where
-                    N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+                    N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>,
                     K: AsBytes + 'a,
                     V: 'a,
                 {
@@ -711,7 +711,9 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for PrefixInsertPoint<K, V, PREFI
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> PrefixInsertPoint<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize>
+    PrefixInsertPoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
+{
     /// This function will use [`PrefixInsertPoint`] information to insert the
     /// given key-value pair into the trie.
     ///
@@ -726,7 +728,7 @@ impl<K, V, const PREFIX_LEN: usize> PrefixInsertPoint<K, V, PREFIX_LEN> {
         key: K,
         value: V,
         alloc: &A,
-    ) -> PrefixInsertResult<'a, K, V, PREFIX_LEN>
+    ) -> PrefixInsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     where
         K: AsBytes + 'a,
         V: 'a,
@@ -776,7 +778,9 @@ pub struct PrefixInsertResult<'a, K, V, const PREFIX_LEN: usize> {
     pub leaves_removed: usize,
 }
 
-impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize>
+    OverwritePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
+{
     /// This function will use [`OverwritePoint`] information to remove a set of
     /// node and insert the given key-value pair into the correct spot of
     /// the trie.
@@ -792,21 +796,21 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
         key: K,
         value: V,
         alloc: &A,
-    ) -> PrefixInsertResult<'a, K, V, PREFIX_LEN>
+    ) -> PrefixInsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     where
         K: AsBytes + 'a,
         V: 'a,
         A: Allocator,
     {
         fn set_leaf_siblings<K: AsBytes, V, const PREFIX_LEN: usize>(
-            parent_inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>,
-            overwrite_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+            parent_inner_node: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+            overwrite_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
         ) {
             /// Write a new child node to an inner node at the specified key
             /// byte.
             fn set_single_leaf_siblings<K: AsBytes, V, const PREFIX_LEN: usize>(
-                parent_inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>,
-                overwrite_leaf: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
+                parent_inner_node: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+                overwrite_leaf: NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>,
                 previous: bool,
             ) {
                 match_concrete_node_ptr!(match (parent_inner_node.to_node_ptr()) {
@@ -823,22 +827,24 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
                     LeafNode(leaf) => {
                         if previous {
                             // Safety: covered by parents parent function doc comment.
-                            let previous_node = unsafe { leaf.as_mut() }.previous;
+                            let previous_node = unsafe { leaf.as_mut() }.value_mut().previous;
                             if let Some(previous_node) = previous_node {
                                 // Safety: covered by parents parent function doc comment.
-                                unsafe { previous_node.as_mut() }.next = Some(overwrite_leaf);
+                                unsafe { previous_node.as_mut() }.value_mut().next =
+                                    Some(overwrite_leaf);
                             }
                             // Safety: covered by parents parent function doc comment.
-                            unsafe { overwrite_leaf.as_mut() }.previous = previous_node;
+                            unsafe { overwrite_leaf.as_mut() }.value_mut().previous = previous_node;
                         } else {
                             // Safety: covered by parents parent function doc comment.
-                            let next_node = unsafe { leaf.as_mut() }.next;
+                            let next_node = unsafe { leaf.as_mut() }.value_mut().next;
                             if let Some(next_node) = next_node {
                                 // Safety: covered by parents parent function doc comment.
-                                unsafe { next_node.as_mut() }.previous = Some(overwrite_leaf);
+                                unsafe { next_node.as_mut() }.value_mut().previous =
+                                    Some(overwrite_leaf);
                             }
                             // Safety: covered by parents parent function doc comment.
-                            unsafe { overwrite_leaf.as_mut() }.next = next_node;
+                            unsafe { overwrite_leaf.as_mut() }.value_mut().next = next_node;
                         }
                     },
                 });

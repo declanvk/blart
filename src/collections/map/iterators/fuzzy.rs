@@ -4,7 +4,7 @@ use core::{alloc::Allocator, iter::FusedIterator, mem::MaybeUninit};
 use crate::{
     AsBytes, TreeMap,
     map::DEFAULT_PREFIX_LEN,
-    raw::{InnerNode, LeafNode, OpaqueNodePtr, match_concrete_node_ptr},
+    raw::{InnerNode, LeafNode, LinkedOpaqueNodePtr, OpaqueNodePtr, match_concrete_node_ptr},
 };
 
 pub(crate) struct StackArena {
@@ -286,7 +286,7 @@ macro_rules! gen_iter {
             const PREFIX_LEN: usize = DEFAULT_PREFIX_LEN,
             A: Allocator = Global,
         > {
-            nodes_to_search: Vec<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+            nodes_to_search: Vec<LinkedOpaqueNodePtr<K, V, PREFIX_LEN>>,
             old_row: Box<[MaybeUninit<usize>]>,
             new_row: Box<[MaybeUninit<usize>]>,
             arena: StackArena,
@@ -400,7 +400,7 @@ gen_iter!(
     Fuzzy,
     &'a TreeMap<K, V, PREFIX_LEN, A>,
     (&'a K, &'a V),
-    as_key_value_ref
+    as_linked_key_value_ref
 );
 
 // SAFETY: This iterator is safe to `Send` across threads when the `K` and `V`
@@ -432,7 +432,7 @@ gen_iter!(
     FuzzyMut,
     &'a mut TreeMap<K, V, PREFIX_LEN, A>,
     (&'a K, &'a mut V),
-    as_key_ref_value_mut
+    as_linked_key_ref_value_mut
 );
 
 // SAFETY:

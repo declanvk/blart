@@ -1,13 +1,27 @@
 use core::cmp::Ordering;
 
 use crate::{
-    AsBytes,
+    AsBytes, OpaqueNodePtr,
     raw::{Node, NodePtr, NodeType},
 };
 
 /// This type alias represents an optional pointer to a leaf node.
 pub(crate) type OptionalLeafPtr<K, V, const PREFIX_LEN: usize> =
     Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>>;
+
+/// This type alias represents a leaf node that has pointers to previous and next siblings.
+pub(crate) type LinkedLeafNode<K, V, const PREFIX_LEN: usize> =
+    LeafNode<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>;
+
+/// This type alias represents a pointer to a leaf node which has previous and next sibling
+/// pointers.
+pub(crate) type OptionalLinkedLeafPtr<K, V, const PREFIX_LEN: usize> =
+    Option<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>>;
+
+/// This type alias represents an opaque pointer (a pointer to either leaf or other type of inner
+/// node), where the leaf nodes in the tree have previous and next sibling pointers.
+pub(crate) type LinkedOpaqueNodePtr<K, V, const PREFIX_LEN: usize> =
+    OpaqueNodePtr<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>;
 
 /// Node that contains a single leaf value.
 #[derive(Debug)]
@@ -17,20 +31,42 @@ pub struct LeafNode<K, V, const PREFIX_LEN: usize> {
     value: V,
     /// The full key that the `value` was stored with.
     key: K,
+}
+
+/// A leaf-value wrapper that includes optional pointers to the previous and next leaf nodes in the
+/// trie.
+#[derive(Debug)]
+pub struct LinkedLeafValue<K, V, const PREFIX_LEN: usize> {
+    /// The leaf value.
+    value: V,
 
     /// Pointer to the previous leaf node in the trie. If the value is `None`,
     /// then this is the first leaf.
-    pub(crate) previous: OptionalLeafPtr<K, V, PREFIX_LEN>,
+    pub(crate) previous: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
 
     /// Pointer to the next leaf node in the trie. If the value is `None`,
     /// then this is the last leaf.
-    pub(crate) next: OptionalLeafPtr<K, V, PREFIX_LEN>,
+    pub(crate) next: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> LeafNode<K, V, PREFIX_LEN>
-where
-    K: AsBytes,
-{
+impl<K, V, const PREFIX_LEN: usize> LinkedLeafValue<K, V, PREFIX_LEN> {
+    /// Returns a shared reference to the value, without the sibling links
+    pub fn value_ref(&self) -> &V {
+        &self.value
+    }
+
+    /// Returns a mutable reference to the value, without the sibling links
+    pub fn value_mut(&mut self) -> &mut V {
+        &mut self.value
+    }
+
+    /// Consume this and return the value, discarding the sibling links
+    pub fn into_value(self) -> V {
+        self.value
+    }
+}
+
+impl<K, V, const PREFIX_LEN: usize> LinkedLeafNode<K, V, PREFIX_LEN> {
     /// Insert the leaf node pointed to by `this_ptr` into the linked list that
     /// `previous_sibling_ptr` belongs to, placing the "this" leaf node after
     /// the "previous sibling" in the list.
@@ -50,24 +86,24 @@ where
 
         if cfg!(debug_assertions) {
             debug_assert!(
-                this.previous.is_none(),
+                this.value.previous.is_none(),
                 "previous ptr should be None on insert into linked list"
             );
             debug_assert!(
-                this.next.is_none(),
+                this.value.next.is_none(),
                 "next ptr should be None on insert into linked list"
             );
         }
 
-        this.previous = Some(previous_sibling_ptr);
-        this.next = previous_sibling.next;
+        this.value.previous = Some(previous_sibling_ptr);
+        this.value.next = previous_sibling.value.next;
 
-        if let Some(next_sibling_ptr) = previous_sibling.next {
+        if let Some(next_sibling_ptr) = previous_sibling.value.next {
             // SAFETY: Covered by safety doc of this function
             let next_sibling = unsafe { next_sibling_ptr.as_mut() };
-            next_sibling.previous = Some(this_ptr);
+            next_sibling.value.previous = Some(this_ptr);
         }
-        previous_sibling.next = Some(this_ptr);
+        previous_sibling.value.next = Some(this_ptr);
     }
 
     /// Insert the leaf node pointed to by `this_ptr` into the linked list that
@@ -88,24 +124,24 @@ where
 
         if cfg!(debug_assertions) {
             debug_assert!(
-                this.previous.is_none(),
+                this.value.previous.is_none(),
                 "previous ptr should be None on insert into linked list"
             );
             debug_assert!(
-                this.next.is_none(),
+                this.value.next.is_none(),
                 "next ptr should be None on insert into linked list"
             );
         }
 
-        this.previous = next_sibling.previous;
-        this.next = Some(next_sibling_ptr);
+        this.value.previous = next_sibling.value.previous;
+        this.value.next = Some(next_sibling_ptr);
 
-        if let Some(previous_sibling_ptr) = next_sibling.previous {
+        if let Some(previous_sibling_ptr) = next_sibling.value.previous {
             // SAFETY: Covered by safety doc of this function
             let previous_sibling = unsafe { previous_sibling_ptr.as_mut() };
-            previous_sibling.next = Some(this_ptr);
+            previous_sibling.value.next = Some(this_ptr);
         }
-        next_sibling.previous = Some(this_ptr);
+        next_sibling.value.previous = Some(this_ptr);
     }
 
     /// Insert the leaf node pointed to by `this_ptr` into the linked list
@@ -123,44 +159,96 @@ where
 
         if cfg!(debug_assertions) {
             debug_assert!(
-                this.previous.is_none(),
+                this.value.previous.is_none(),
                 "previous ptr should be None on insert into linked list"
             );
             debug_assert!(
-                this.next.is_none(),
+                this.value.next.is_none(),
                 "next ptr should be None on insert into linked list"
             );
         }
 
-        this.next = old_leaf.next;
-        this.previous = old_leaf.previous;
+        this.value.next = old_leaf.value.next;
+        this.value.previous = old_leaf.value.previous;
 
-        if let Some(prev_leaf_ptr) = this.previous {
+        if let Some(prev_leaf_ptr) = this.value.previous {
             // SAFETY: Covered by safety doc of this function
             let prev_leaf = unsafe { prev_leaf_ptr.as_mut() };
-            prev_leaf.next = Some(this_ptr);
+            prev_leaf.value.next = Some(this_ptr);
         }
 
-        if let Some(next_leaf_ptr) = this.next {
+        if let Some(next_leaf_ptr) = this.value.next {
             // SAFETY: Covered by safety doc of this function
             let next_leaf = unsafe { next_leaf_ptr.as_mut() };
-            next_leaf.previous = Some(this_ptr);
+            next_leaf.value.previous = Some(this_ptr);
         }
 
-        old_leaf.next = None;
-        old_leaf.previous = None;
+        old_leaf.value.next = None;
+        old_leaf.value.previous = None;
+    }
+
+    /// Create a new leaf node with the given value and no siblings.
+    pub fn with_no_siblings(key: K, value: V) -> Self {
+        Self::new(
+            key,
+            LinkedLeafValue {
+                value,
+                previous: None,
+                next: None,
+            },
+        )
+    }
+
+    /// This function removes this leaf node from its linked list.
+    ///
+    /// # Safety
+    ///
+    /// This function requires that no other operation is concurrently modifying
+    /// or reading the `this_ptr` leaf node and its sibling leaf nodes.
+    pub unsafe fn remove_self(this_ptr: NodePtr<PREFIX_LEN, Self>) {
+        // SAFETY: Covered by safety doc of this function
+        let this = unsafe { this_ptr.as_mut() };
+
+        if let Some(sibling_ptr) = this.value.previous {
+            // SAFETY: Covered by safety doc of this function
+            let sibling = unsafe { sibling_ptr.as_mut() };
+            sibling.value.next = this.value.next;
+        }
+
+        if let Some(sibling_ptr) = this.value.next {
+            // SAFETY: Covered by safety doc of this function
+            let sibling = unsafe { sibling_ptr.as_mut() };
+            sibling.value.previous = this.value.previous;
+        }
+
+        // Normally this is where I would reset the `previous`/`next` pointers
+        // to `None`, but it is useful in the delete case to keep this
+        // information around.
+    }
+
+    /// Create a copy of this leaf node with the sibling references removed.
+    pub fn clone_without_siblings(&self) -> Self
+    where
+        K: Clone,
+        V: Clone,
+    {
+        Self {
+            value: LinkedLeafValue {
+                value: self.value.value.clone(),
+                // We override the default clone behavior to wipe these values out, since its
+                // unlikely that the cloned leaf should point to the old linked list of leaves
+                previous: None,
+                next: None,
+            },
+            key: self.key.clone(),
+        }
     }
 }
 
 impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
     /// Create a new leaf node with the given value and no siblings.
-    pub fn with_no_siblings(key: K, value: V) -> Self {
-        LeafNode {
-            value,
-            key,
-            previous: None,
-            next: None,
-        }
+    pub fn new(key: K, value: V) -> Self {
+        LeafNode { value, key }
     }
 
     /// Returns a shared reference to the key contained by this leaf node
@@ -211,49 +299,6 @@ impl<const PREFIX_LEN: usize, K, V> LeafNode<K, V, PREFIX_LEN> {
     {
         self.key.as_bytes().starts_with(key)
     }
-
-    /// This function removes this leaf node from its linked list.
-    ///
-    /// # Safety
-    ///
-    /// This function requires that no other operation is concurrently modifying
-    /// or reading the `this_ptr` leaf node and its sibling leaf nodes.
-    pub unsafe fn remove_self(this_ptr: NodePtr<PREFIX_LEN, Self>) {
-        // SAFETY: Covered by safety doc of this function
-        let this = unsafe { this_ptr.as_mut() };
-
-        if let Some(sibling_ptr) = this.previous {
-            // SAFETY: Covered by safety doc of this function
-            let sibling = unsafe { sibling_ptr.as_mut() };
-            sibling.next = this.next;
-        }
-
-        if let Some(sibling_ptr) = this.next {
-            // SAFETY: Covered by safety doc of this function
-            let sibling = unsafe { sibling_ptr.as_mut() };
-            sibling.previous = this.previous;
-        }
-
-        // Normally this is where I would reset the `previous`/`next` pointers
-        // to `None`, but it is useful in the delete case to keep this
-        // information around.
-    }
-
-    /// Create a copy of this leaf node with the sibling references removed.
-    pub fn clone_without_siblings(&self) -> Self
-    where
-        K: Clone,
-        V: Clone,
-    {
-        Self {
-            value: self.value.clone(),
-            key: self.key.clone(),
-            // We override the default clone behavior to wipe these values out, since its unlikely
-            // that the cloned leaf should point to the old linked list of leaves
-            previous: None,
-            next: None,
-        }
-    }
 }
 
 impl<const PREFIX_LEN: usize, K, V> Node<PREFIX_LEN> for LeafNode<K, V, PREFIX_LEN> {
@@ -275,10 +320,8 @@ mod tests {
     #[test]
     fn leaf_node_alignment() {
         let mut p0 = TaggedPointer::<OpaqueValue, 3>::new(
-            Box::into_raw(Box::<LeafNode<[u8; 0], _, 16>>::new(
-                LeafNode::with_no_siblings([], 3u8),
-            ))
-            .cast::<OpaqueValue>(),
+            Box::into_raw(Box::<LeafNode<[u8; 0], _, 16>>::new(LeafNode::new([], 3u8)))
+                .cast::<OpaqueValue>(),
         )
         .unwrap();
         p0.set_data(0b001);
@@ -287,18 +330,20 @@ mod tests {
         struct LargeAlignment;
 
         let mut p1 = TaggedPointer::<OpaqueValue, 3>::new(
-            Box::into_raw(Box::<LeafNode<LargeAlignment, _, 16>>::new(
-                LeafNode::with_no_siblings(LargeAlignment, 2u16),
-            ))
+            Box::into_raw(Box::<LeafNode<LargeAlignment, _, 16>>::new(LeafNode::new(
+                LargeAlignment,
+                2u16,
+            )))
             .cast::<OpaqueValue>(),
         )
         .unwrap();
         p1.set_data(0b011);
 
         let mut p2 = TaggedPointer::<OpaqueValue, 3>::new(
-            Box::into_raw(Box::<LeafNode<_, LargeAlignment, 16>>::new(
-                LeafNode::with_no_siblings(1u64, LargeAlignment),
-            ))
+            Box::into_raw(Box::<LeafNode<_, LargeAlignment, 16>>::new(LeafNode::new(
+                1u64,
+                LargeAlignment,
+            )))
             .cast::<OpaqueValue>(),
         )
         .unwrap();

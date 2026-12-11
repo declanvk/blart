@@ -11,7 +11,8 @@ use std::collections::{HashMap, hash_map::Entry};
 use crate::{
     AsBytes, TreeMap,
     raw::{
-        InnerNode, LeafNode, NodePtr, OpaqueNodePtr, OptionalLeafPtr,
+        InnerNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
+        OptionalLinkedLeafPtr,
         visitor::{InnerNodeType, Visitable, Visitor},
     },
 };
@@ -44,7 +45,7 @@ pub enum MalformedTreeError<K, V, const PREFIX_LEN: usize> {
     /// A loop was observed between nodes
     LoopFound {
         /// The node that was observed more than once while traversing the tree
-        node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        node_ptr: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
         /// The key prefix when the node was first observed
         first_observed: KeyPrefix,
         /// The key prefix when the node was observed a second time
@@ -91,13 +92,13 @@ pub enum MalformedTreeError<K, V, const PREFIX_LEN: usize> {
         /// from [`WellFormedChecker::check_without_ordering`].
         leaf_key: Vec<u8>,
         /// The expected `previous` pointer value
-        expected_previous: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        expected_previous: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
         /// The expected `next` pointer value
-        expected_next: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        expected_next: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
         /// The actual `previous` pointer value
-        actual_previous: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        actual_previous: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
         /// The actual `next` pointer value
-        actual_next: OptionalLeafPtr<K, V, PREFIX_LEN>,
+        actual_next: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
     },
 }
 
@@ -343,8 +344,8 @@ pub struct WellFormedChecker<K, V, const PREFIX_LEN: usize> {
     /// If `false`, skip every check that calls [`AsBytes::as_bytes`].
     check_keys: bool,
     current_key_prefix: Vec<u8>,
-    seen_nodes: HashMap<OpaqueNodePtr<K, V, PREFIX_LEN>, KeyPrefix>,
-    seen_leaf_nodes: Vec<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>>,
+    seen_nodes: HashMap<LinkedOpaqueNodePtr<K, V, PREFIX_LEN>, KeyPrefix>,
+    seen_leaf_nodes: Vec<NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>>,
 }
 
 impl<K, V, const PREFIX_LEN: usize> WellFormedChecker<K, V, PREFIX_LEN>
@@ -411,7 +412,7 @@ where
     ///  - Returns an error if the given tree is not well-formed.
     #[cfg(test)]
     pub(crate) unsafe fn check_tree(
-        tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        tree: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
         // SAFETY: Covered by function safety doc
         unsafe { Self::check_tree_inner(tree, true) }
@@ -422,7 +423,7 @@ where
     ///
     /// `check_keys` controls whether to run the checks that call [`AsBytes::as_bytes`].
     unsafe fn check_tree_inner(
-        tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
+        tree: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
         check_keys: bool,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
         let mut visitor = WellFormedChecker {
@@ -434,7 +435,7 @@ where
 
         // We see the root node at the empty prefix
         visitor.seen_nodes.insert(tree, KeyPrefix::default());
-        if let Some(leaf_ptr) = tree.cast::<LeafNode<K, V, PREFIX_LEN>>() {
+        if let Some(leaf_ptr) = tree.cast::<LinkedLeafNode<K, V, PREFIX_LEN>>() {
             visitor.seen_leaf_nodes.push(leaf_ptr);
         }
 
@@ -463,7 +464,9 @@ where
                 Some(self.seen_leaf_nodes[idx + 1])
             };
 
-            if leaf.previous != expected_previous || leaf.next != expected_next {
+            if leaf.value_ref().previous != expected_previous
+                || leaf.value_ref().next != expected_next
+            {
                 return Err(MalformedTreeError::WrongSiblingLinks {
                     leaf_key: if self.check_keys {
                         leaf.key_ref().as_bytes().to_vec()
@@ -472,8 +475,8 @@ where
                     },
                     expected_previous,
                     expected_next,
-                    actual_previous: leaf.previous,
-                    actual_next: leaf.next,
+                    actual_previous: leaf.value_ref().previous,
+                    actual_next: leaf.value_ref().next,
                 });
             }
         }
@@ -486,7 +489,7 @@ where
         inner_node: &N,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>>
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+        N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>,
     {
         let original_key_prefix_len = self.current_key_prefix.len();
 
@@ -529,7 +532,7 @@ where
                 },
             }
 
-            if let Some(leaf_node_ptr) = child_pointer.cast::<LeafNode<K, V, PREFIX_LEN>>() {
+            if let Some(leaf_node_ptr) = child_pointer.cast::<LinkedLeafNode<K, V, PREFIX_LEN>>() {
                 self.seen_leaf_nodes.push(leaf_node_ptr);
             }
 
@@ -600,7 +603,7 @@ impl AddAssign for WellFormedTreeStats {
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> Visitor<K, V, PREFIX_LEN>
+impl<K, V, const PREFIX_LEN: usize> Visitor<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     for WellFormedChecker<K, V, PREFIX_LEN>
 where
     K: AsBytes,
@@ -619,12 +622,13 @@ where
 
     fn visit_inner_node<N>(&mut self, t: &N) -> Self::Output
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V> + Visitable<K, V, PREFIX_LEN>,
+        N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>
+            + Visitable<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
     {
         Self::visit_inner_node(self, t)
     }
 
-    fn visit_leaf(&mut self, t: &super::LeafNode<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_leaf(&mut self, t: &LinkedLeafNode<K, V, PREFIX_LEN>) -> Self::Output {
         let leaf_stats = WellFormedTreeStats {
             num_inner: 0,
             num_leaf: 1,
@@ -642,7 +646,7 @@ where
             });
         }
 
-        if let Some(sibling_ptr) = t.previous {
+        if let Some(sibling_ptr) = t.value_ref().previous {
             let sibling = sibling_ptr.read();
             let sibling_order = sibling.key_ref().as_bytes().cmp(t.key_ref().as_bytes());
             if sibling_order != Ordering::Less {
@@ -655,7 +659,7 @@ where
             }
         }
 
-        if let Some(sibling_ptr) = t.next {
+        if let Some(sibling_ptr) = t.value_ref().next {
             let sibling = sibling_ptr.read();
             let sibling_order = sibling.key_ref().as_bytes().cmp(t.key_ref().as_bytes());
             if sibling_order != Ordering::Greater {
@@ -679,7 +683,7 @@ mod tests {
     use super::*;
     use crate::{
         TreeMap,
-        raw::{InnerNode4, InnerNode16, InnerNodeCommon, LeafNode, NodePtr},
+        raw::{InnerNode4, InnerNode16, InnerNodeCommon, LeafNode, LinkedLeafNode, NodePtr},
         testing::{generate_key_fixed_length, setup_tree_from_entries},
     };
 
@@ -693,7 +697,7 @@ mod tests {
             .enumerate()
             .map(|(idx, key)| (key, idx));
 
-        let root: OpaqueNodePtr<_, usize, 16> = setup_tree_from_entries(keys);
+        let root: LinkedOpaqueNodePtr<_, usize, 16> = setup_tree_from_entries(keys);
         // 4  * 3 * 2
         assert_eq!(num_leaves, 24);
 
@@ -727,7 +731,7 @@ mod tests {
         let l2 = LeafNode::with_no_siblings(Box::new([1, 2, 3, 5, 6, 2]), 123562);
         let l3 = LeafNode::with_no_siblings(Box::new([1, 2, 4, 7, 8, 3]), 124783);
 
-        let l1_ptr: NodePtr<16, LeafNode<Box<[u8; 6]>, i32, 16>> =
+        let l1_ptr: NodePtr<16, LinkedLeafNode<Box<[u8; 6]>, i32, 16>> =
             NodePtr::allocate_node_ptr(l1, &Global);
         let l2_ptr = NodePtr::allocate_node_ptr(l2, &Global);
         let l3_ptr = NodePtr::allocate_node_ptr(l3, &Global);
@@ -820,7 +824,7 @@ mod tests {
         let mut l3 = LeafNode::with_no_siblings(Box::new([1, 2, 4, 7, 8, 3]), 124783);
         let mut l4 = LeafNode::with_no_siblings(Box::new([1, 2, 4, 7, 8, 4]), 124784);
 
-        let l1_ptr: OpaqueNodePtr<Box<[u8; 6]>, i32, 16> = NodePtr::from(&mut l1).to_opaque();
+        let l1_ptr: LinkedOpaqueNodePtr<Box<[u8; 6]>, i32, 16> = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();
@@ -928,7 +932,7 @@ mod tests {
         let mut l3 = LeafNode::with_no_siblings(Box::new([1, 2, 4, 7, 8, 3]), 124783);
         let mut l4 = LeafNode::with_no_siblings(Box::new([255, 255, 255, 255, 255, 255]), 124784);
 
-        let l1_ptr: OpaqueNodePtr<Box<[u8; 6]>, i32, 16> = NodePtr::from(&mut l1).to_opaque();
+        let l1_ptr: LinkedOpaqueNodePtr<Box<[u8; 6]>, i32, 16> = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
         let l4_ptr = NodePtr::from(&mut l4).to_opaque();

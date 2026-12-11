@@ -135,7 +135,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Iterator for IntoIter<K, V, PR
             //    never repeat an element
             //  - `self.alloc` is the same allocator which was used to allocate all the nodes of the
             //    tree, since it was taken from the `TreeMap` value.
-            unsafe { NodePtr::deallocate_node_ptr(leaf_ptr, &self.alloc) }.into_entry()
+            let (key, value) =
+                unsafe { NodePtr::deallocate_node_ptr(leaf_ptr, &self.alloc) }.into_entry();
+            (key, value.into_value())
         })
     }
 
@@ -158,7 +160,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> DoubleEndedIterator
             //    never repeat an element
             //  - `self.alloc` is the same allocator which was used to allocate all the nodes of the
             //    tree, since it was taken from the `TreeMap` value.
-            unsafe { NodePtr::deallocate_node_ptr(leaf_ptr, &self.alloc) }.into_entry()
+            let (key, value) =
+                unsafe { NodePtr::deallocate_node_ptr(leaf_ptr, &self.alloc) }.into_entry();
+            (key, value.into_value())
         })
     }
 }

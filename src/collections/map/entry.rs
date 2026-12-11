@@ -4,7 +4,9 @@ use core::{alloc::Allocator, mem::replace};
 use super::DEFAULT_PREFIX_LEN;
 use crate::{
     AsBytes, TreeMap,
-    raw::{DeletePoint, InsertParentNodeChange, InsertPoint, InsertResult, TreePath},
+    raw::{
+        DeletePoint, InsertParentNodeChange, InsertPoint, InsertResult, LinkedLeafValue, TreePath,
+    },
 };
 
 /// A view into an occupied entry in a [`TreeMap`]. It is part of the [`Entry`]
@@ -20,7 +22,7 @@ pub struct OccupiedEntry<
     /// Used for the removal
     pub(crate) map: &'a mut TreeMap<K, V, PREFIX_LEN, A>,
     /// The point in the tree that would be removed if requested.
-    pub(crate) delete_point: DeletePoint<K, V, PREFIX_LEN>,
+    pub(crate) delete_point: DeletePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
 }
 
 // SAFETY: This struct contains a `&mut TreeMap<K, V>` which mean `K` and `V`
@@ -45,7 +47,7 @@ where
     pub fn get(&self) -> &V {
         // SAFETY: This is safe because `Self` has a shared reference
         // so it's safe to generate a shared reference from this shared reference
-        unsafe { self.delete_point.leaf_node_ptr.as_value_ref() }
+        unsafe { self.delete_point.leaf_node_ptr.as_linked_value_ref() }
     }
 
     /// Gets a mutable reference to the value in the entry.
@@ -55,14 +57,14 @@ where
     pub fn get_mut(&mut self) -> &mut V {
         // SAFETY: This is safe because `Self` has a mutable reference
         // so it's safe to generate a mutable reference from this mutable reference
-        unsafe { self.delete_point.leaf_node_ptr.as_value_mut() }
+        unsafe { self.delete_point.leaf_node_ptr.as_linked_value_mut() }
     }
 
     /// Sets the value of the entry, and returns the entry’s old value.
     pub fn insert(&mut self, value: V) -> V {
         // SAFETY: This is safe because `Self` has a mutable reference
         // so it's safe to generate a mutable reference from this mutable reference
-        let leaf_value = unsafe { self.delete_point.leaf_node_ptr.as_value_mut() };
+        let leaf_value = unsafe { self.delete_point.leaf_node_ptr.as_linked_value_mut() };
         replace(leaf_value, value)
     }
 
@@ -74,7 +76,7 @@ where
     pub fn into_mut(self) -> &'a mut V {
         // SAFETY: This is safe because `Self` has a mutable reference
         // so it's safe to generate a mutable reference from this mutable reference
-        unsafe { self.delete_point.leaf_node_ptr.as_value_mut() }
+        unsafe { self.delete_point.leaf_node_ptr.as_linked_value_mut() }
     }
 
     /// Gets a reference to the key in the entry.
@@ -90,7 +92,8 @@ where
         // `parent_ptr`, but since we take this by value there is no way to access those
         // values afterwards.
         let delete_result = unsafe { self.map.apply_delete_point(self.delete_point) };
-        delete_result.deleted_leaf.into_entry()
+        let (key, value) = delete_result.deleted_leaf.into_entry();
+        (key, value.into_value())
     }
 
     /// Takes the value of the entry out of the map, and returns it.
@@ -105,7 +108,7 @@ where
 pub struct VacantEntry<'a, K, V, const PREFIX_LEN: usize, A: Allocator> {
     pub(crate) map: &'a mut TreeMap<K, V, PREFIX_LEN, A>,
     pub(crate) key: K,
-    pub(crate) insert_point: Option<InsertPoint<K, V, PREFIX_LEN>>,
+    pub(crate) insert_point: Option<InsertPoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>>,
 }
 
 // SAFETY: This struct contains a `&mut TreeMap<K, V>` which mean `K` and `V`
@@ -134,7 +137,7 @@ impl<'a, K: AsBytes, V, A: Allocator, const PREFIX_LEN: usize>
             self.insert_entry(value)
                 .delete_point
                 .leaf_node_ptr
-                .as_value_mut()
+                .as_linked_value_mut()
         }
     }
 
@@ -156,7 +159,7 @@ impl<'a, K: AsBytes, V, A: Allocator, const PREFIX_LEN: usize>
             None => {
                 let leaf_node_ptr: crate::raw::NodePtr<
                     PREFIX_LEN,
-                    crate::raw::LeafNode<K, V, PREFIX_LEN>,
+                    crate::raw::LinkedLeafNode<K, V, PREFIX_LEN>,
                 > = self.map.init_tree(self.key, value);
 
                 DeletePoint {
@@ -176,9 +179,9 @@ impl<'a, K: AsBytes, V, A: Allocator, const PREFIX_LEN: usize>
     /// reflect changes that were by the insert and reported in the given
     /// [`InsertResult`].
     fn fixup_after_insert(
-        insert_point: InsertPoint<K, V, PREFIX_LEN>,
-        result: InsertResult<K, V, PREFIX_LEN>,
-    ) -> DeletePoint<K, V, PREFIX_LEN> {
+        insert_point: InsertPoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+        result: InsertResult<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+    ) -> DeletePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN> {
         let path = match result.parent_node_change {
             InsertParentNodeChange::NoChange => insert_point.path,
             InsertParentNodeChange::NewParent {
@@ -254,7 +257,7 @@ where
             Entry::Occupied(entry) => {
                 // SAFETY: This is safe because `Self` has a mutable reference
                 // so it's safe to generate a mutable reference from this mutable reference
-                f(unsafe { entry.delete_point.leaf_node_ptr.as_value_mut() });
+                f(unsafe { entry.delete_point.leaf_node_ptr.as_linked_value_mut() });
                 Entry::Occupied(entry)
             },
             Entry::Vacant(entry) => Entry::Vacant(entry),

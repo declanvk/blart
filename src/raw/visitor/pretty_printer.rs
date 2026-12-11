@@ -7,7 +7,7 @@ use std::{
 
 use crate::{
     AsBytes, TreeMap,
-    raw::{InnerNode, NodePtr, NodeType, OpaqueNodePtr},
+    raw::{InnerNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr, NodeType},
     visitor::{Visitable, Visitor},
 };
 
@@ -74,7 +74,7 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
     ///    mutated.
     pub(crate) unsafe fn print_tree<const PREFIX_LEN: usize>(
         output: O,
-        tree: &OpaqueNodePtr<K, V, PREFIX_LEN>,
+        tree: &LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
         settings: DotPrinterSettings,
         key_fmt: fn(&K, &mut fmt::Formatter<'_>) -> fmt::Result,
         value_fmt: fn(&V, &mut fmt::Formatter<'_>) -> fmt::Result,
@@ -109,7 +109,7 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
 
     fn write_inner_node<N, const PREFIX_LEN: usize>(&mut self, inner_node: &N) -> io::Result<usize>
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
+        N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>,
     {
         let header = inner_node.header();
         let node_id = self.get_id();
@@ -162,7 +162,8 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
     }
 }
 
-impl<K, V, O, const PREFIX_LEN: usize> Visitor<K, V, PREFIX_LEN> for DotPrinter<O, K, V>
+impl<K, V, O, const PREFIX_LEN: usize> Visitor<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
+    for DotPrinter<O, K, V>
 where
     O: Write,
 {
@@ -178,18 +179,19 @@ where
 
     fn visit_inner_node<N>(&mut self, t: &N) -> Self::Output
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = V> + Visitable<K, V, PREFIX_LEN>,
+        N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>
+            + Visitable<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
     {
         self.write_inner_node(t)
     }
 
-    fn visit_leaf(&mut self, t: &super::LeafNode<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_leaf(&mut self, t: &LinkedLeafNode<K, V, PREFIX_LEN>) -> Self::Output {
         let key = OverrideDisplay {
             value: t.key_ref(),
             fmt_fn: self.key_fmt,
         };
         let value = OverrideDisplay {
-            value: t.value_ref(),
+            value: t.value_ref().value_ref(),
             fmt_fn: self.value_fmt,
         };
 
@@ -205,8 +207,10 @@ where
                 NodeType::Leaf,
                 key,
                 value,
-                t.previous.map_or(ptr::null_mut(), NodePtr::to_ptr),
-                t.next.map_or(ptr::null_mut(), NodePtr::to_ptr),
+                t.value_ref()
+                    .previous
+                    .map_or(ptr::null_mut(), NodePtr::to_ptr),
+                t.value_ref().next.map_or(ptr::null_mut(), NodePtr::to_ptr),
             )?;
         } else {
             writeln!(

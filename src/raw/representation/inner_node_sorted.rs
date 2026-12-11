@@ -659,9 +659,9 @@ mod tests {
 
     #[test]
     fn node4_lookup() {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -691,9 +691,9 @@ mod tests {
 
     #[test]
     fn node4_grow() {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -713,7 +713,7 @@ mod tests {
     #[test]
     #[should_panic = "unable to shrink a Node4, something went wrong!"]
     fn node4_shrink() {
-        let mut leaf = LeafNode::<Box<[u8]>, (), 16>::with_no_siblings(vec![].into(), ());
+        let mut leaf = LeafNode::<Box<[u8]>, (), 16>::new(vec![].into(), ());
         let leaf_ptr = NodePtr::from(&mut leaf).to_opaque();
         let n4 = InnerNode4::<Box<[u8]>, (), 16>::from_two_children(
             &[],
@@ -732,9 +732,9 @@ mod tests {
 
     #[test]
     fn node16_lookup() {
-        let mut l1 = LeafNode::with_no_siblings(Box::from([]), ());
-        let mut l2 = LeafNode::with_no_siblings(Box::from([]), ());
-        let mut l3 = LeafNode::with_no_siblings(Box::from([]), ());
+        let mut l1 = LeafNode::new(Box::from([]), ());
+        let mut l2 = LeafNode::new(Box::from([]), ());
+        let mut l3 = LeafNode::new(Box::from([]), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -765,9 +765,9 @@ mod tests {
     #[test]
     #[should_panic = "Cannot grow an InnerNodeSorted that is not full"]
     fn node16_grow_panic() {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -781,9 +781,8 @@ mod tests {
 
     #[test]
     fn node16_grow() {
-        let mut leaves: Vec<LeafNode<Box<[u8]>, (), 16>> = (0..16)
-            .map(|_| LeafNode::with_no_siblings(vec![].into(), ()))
-            .collect();
+        let mut leaves: Vec<LeafNode<Box<[u8]>, (), 16>> =
+            (0..16).map(|_| LeafNode::new(vec![].into(), ())).collect();
         let v: Vec<_> = leaves
             .iter_mut()
             .map(|l| NodePtr::from(l).to_opaque())
@@ -879,10 +878,10 @@ mod tests {
     }
 
     fn node4_fixture() -> FixtureReturn<InnerNode4<Box<[u8]>, (), 16>, 4> {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l4 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
+        let mut l4 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -971,10 +970,10 @@ mod tests {
     }
 
     fn node4_fixture_empty_edges() -> FixtureReturn<InnerNode4<Box<[u8]>, (), 16>, 4> {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l4 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
+        let mut l4 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -1093,10 +1092,10 @@ mod tests {
     }
 
     fn node16_fixture() -> FixtureReturn<InnerNode16<Box<[u8]>, (), 16>, 4> {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l4 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
+        let mut l4 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
@@ -1190,10 +1189,10 @@ mod tests {
     }
 
     fn node16_fixture_empty_edges() -> FixtureReturn<InnerNode16<Box<[u8]>, (), 16>, 4> {
-        let mut l1 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l2 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l3 = LeafNode::with_no_siblings(vec![].into(), ());
-        let mut l4 = LeafNode::with_no_siblings(vec![].into(), ());
+        let mut l1 = LeafNode::new(vec![].into(), ());
+        let mut l2 = LeafNode::new(vec![].into(), ());
+        let mut l3 = LeafNode::new(vec![].into(), ());
+        let mut l4 = LeafNode::new(vec![].into(), ());
         let l1_ptr = NodePtr::from(&mut l1).to_opaque();
         let l2_ptr = NodePtr::from(&mut l2).to_opaque();
         let l3_ptr = NodePtr::from(&mut l3).to_opaque();
