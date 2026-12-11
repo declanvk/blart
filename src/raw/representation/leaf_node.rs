@@ -50,6 +50,15 @@ pub struct LinkedLeafValue<K, V, const PREFIX_LEN: usize> {
 }
 
 impl<K, V, const PREFIX_LEN: usize> LinkedLeafValue<K, V, PREFIX_LEN> {
+    /// Wrap the given value, with no sibling links
+    pub fn new(value: V) -> Self {
+        LinkedLeafValue {
+            value,
+            previous: None,
+            next: None,
+        }
+    }
+
     /// Returns a shared reference to the value, without the sibling links
     pub fn value_ref(&self) -> &V {
         &self.value
@@ -144,6 +153,50 @@ impl<K, V, const PREFIX_LEN: usize> LinkedLeafNode<K, V, PREFIX_LEN> {
         next_sibling.value.previous = Some(this_ptr);
     }
 
+    /// Insert the leaf node pointed to by `this_ptr` into the linked list between
+    /// `previous_ptr` and `next_ptr`, which must be adjacent in the list once
+    /// this function returns.
+    ///
+    /// # Safety
+    ///
+    /// This function requires that no other operation is concurrently modifying
+    /// or reading the `this_ptr`, `previous_ptr`, or `next_ptr` leaf nodes.
+    pub unsafe fn insert_between(
+        this_ptr: NodePtr<PREFIX_LEN, Self>,
+        previous_ptr: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
+        next_ptr: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
+    ) {
+        {
+            // SAFETY: Covered by safety doc of this function. The reference only lasts for this
+            // block, so it does not overlap with the references to the siblings below.
+            let this = unsafe { this_ptr.as_mut() };
+
+            if cfg!(debug_assertions) {
+                debug_assert!(
+                    this.value.previous.is_none(),
+                    "previous ptr should be None on insert into linked list"
+                );
+                debug_assert!(
+                    this.value.next.is_none(),
+                    "next ptr should be None on insert into linked list"
+                );
+            }
+
+            this.value.previous = previous_ptr;
+            this.value.next = next_ptr;
+        }
+
+        if let Some(previous_ptr) = previous_ptr {
+            // SAFETY: Covered by safety doc of this function
+            unsafe { previous_ptr.as_mut() }.value.next = Some(this_ptr);
+        }
+
+        if let Some(next_ptr) = next_ptr {
+            // SAFETY: Covered by safety doc of this function
+            unsafe { next_ptr.as_mut() }.value.previous = Some(this_ptr);
+        }
+    }
+
     /// Insert the leaf node pointed to by `this_ptr` into the linked list
     /// position that `old_leaf` currently occupies, and then remove `old_leaf`
     /// from the linked list.
@@ -189,14 +242,7 @@ impl<K, V, const PREFIX_LEN: usize> LinkedLeafNode<K, V, PREFIX_LEN> {
 
     /// Create a new leaf node with the given value and no siblings.
     pub fn with_no_siblings(key: K, value: V) -> Self {
-        Self::new(
-            key,
-            LinkedLeafValue {
-                value,
-                previous: None,
-                next: None,
-            },
-        )
+        Self::new(key, LinkedLeafValue::new(value))
     }
 
     /// This function removes this leaf node from its linked list.

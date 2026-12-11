@@ -16,11 +16,12 @@ use crate::{
     AsBytes, NoPrefixesBytes,
     raw::{
         DeletePoint, DeleteResult, InsertKind, InsertPoint, InsertPrefixError, InsertResult,
-        LeafNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
-        OptionalLinkedLeafPtr, PrefixInsertPoint, SplitOffResult, clone_unchecked, deallocate_tree,
-        find_maximum_to_delete, find_minimum_to_delete, prefix_search_unchecked,
-        search_for_delete_point, search_for_insert_point, search_for_prefix_insert_point,
-        search_unchecked, split_off_unchecked,
+        LeafNode, LeafPlacement, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
+        OptionalLinkedLeafPtr, PrefixInsertPoint, Sibling, SplitOffResult, clone_unchecked,
+        deallocate_tree, find_maximum_to_delete, find_minimum_to_delete, maximum_unchecked,
+        minimum_unchecked, prefix_search_unchecked, search_for_delete_point,
+        search_for_insert_point, search_for_prefix_insert_point, search_unchecked,
+        split_off_unchecked,
     },
     rust_nightly_apis::hasher_write_length_prefix,
 };
@@ -709,9 +710,12 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
         //  - This call is safe because we have a mutable reference on the tree, so no other
         //    operation can be concurrent with this one.
         //  - The same allocator is used for all inserts and deletes
-        let insert_result = unsafe { insert_point.apply(key, value, &self.alloc) };
+        let insert_result =
+            unsafe { insert_point.apply(key, LinkedLeafValue::new(value), &self.alloc) };
 
-        self.apply_insert_result(insert_result)
+        // SAFETY: We have a mutable reference to the tree, and `insert_result` was just returned
+        // by an insert on this tree. A plain insert point never replaces a subtree.
+        unsafe { self.apply_insert_result(insert_result, None) }
     }
 
     fn apply_prefix_insert_point(
@@ -723,26 +727,51 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
     where
         K: AsBytes,
     {
+        // If a whole subtree is overwritten, it is deallocated by the insert, so the leaves just
+        // outside it have to be found first.
+        let overwritten_subtree_neighbours = match &insert_point {
+            PrefixInsertPoint::InsertPoint(_) => None,
+            // SAFETY: We have a mutable reference to the tree, so there is no concurrent
+            // modification, and the tree has not been modified yet.
+            PrefixInsertPoint::OverwritePoint(overwrite_point) => {
+                Some(unsafe { SubtreeNeighbours::find(overwrite_point.overwrite_point) })
+            },
+        };
+
         // SAFETY:
         //  - This call is safe because we have a mutable reference on the tree, so no other
         //    operation can be concurrent with this one.
         //  - The same allocator is used for all inserts and deletes
-        let insert_result = unsafe { insert_point.apply(key, value, &self.alloc) };
-        let leaves_removed = insert_result.leaves_removed;
-        let insert_result = self.apply_insert_result(insert_result.insert_result);
+        let insert_result =
+            unsafe { insert_point.apply(key, LinkedLeafValue::new(value), &self.alloc) };
 
-        self.num_entries -= leaves_removed;
-
-        insert_result
+        // SAFETY: We have a mutable reference to the tree, and `insert_result` was just returned
+        // by an insert on this tree. The neighbours were found for the overwritten node, right
+        // before the insert.
+        unsafe { self.apply_insert_result(insert_result, overwritten_subtree_neighbours) }
     }
 
-    fn apply_insert_result<'a>(
+    /// Update the leaf linked list and the other tree state after an insert.
+    ///
+    /// # Safety
+    ///  - `insert_result` must be the result of the most recent insert into this tree.
+    ///  - If the insert replaced a subtree, `overwritten_subtree_neighbours` must be the neighbours
+    ///    of that subtree, found right before the insert (see [`link_inserted_leaf`]).
+    unsafe fn apply_insert_result<'a>(
         &mut self,
-        insert_result: InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+        mut insert_result: InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+        overwritten_subtree_neighbours: Option<SubtreeNeighbours<K, V, PREFIX_LEN>>,
     ) -> InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
     where
         K: AsBytes,
     {
+        // This must happen before the min/max leaf pointers are updated below, since that reads
+        // the new leaf's links.
+        //
+        // SAFETY: We have a mutable reference to the tree, so there is no concurrent access to any
+        // of its leaves. The rest is covered by the safety requirements of this function.
+        unsafe { link_inserted_leaf(&mut insert_result, overwritten_subtree_neighbours) };
+
         match &mut self.state {
             Some(state) => {
                 state.root = insert_result.new_root;
@@ -769,10 +798,16 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             },
         }
 
-        if insert_result.existing_leaf.is_none() {
-            // this was a strict add, not a replace. If there was an existing leaf we are
-            // removing and adding a leaf, so the number of entries stays the same
-            self.num_entries += 1;
+        match insert_result.leaf_placement {
+            // An existing leaf was replaced by the new leaf, so the number of entries stays the
+            // same
+            LeafPlacement::ReplacedLeaf { .. } => {},
+            // This was a strict add
+            LeafPlacement::AdjacentTo { .. } => self.num_entries += 1,
+            // The leaves of the removed subtree were replaced by the new leaf
+            LeafPlacement::ReplacedSubtree { leaves_removed } => {
+                self.num_entries = self.num_entries - leaves_removed + 1;
+            },
         }
 
         insert_result
@@ -924,7 +959,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             // SAFETY: We're not holding any pointers into the tree that we intend to use
             let insert_result = unsafe { self.apply_insert_point(insert_point, key, value) };
             Ok(insert_result
-                .existing_leaf
+                .leaf_placement
+                .into_replaced_leaf()
                 .map(|leaf| leaf.into_entry().1.into_value()))
         } else {
             self.init_tree(key, value);
@@ -1788,6 +1824,100 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
 #[inline(never)]
 fn inconsistent_no_prefixes_bytes() -> ! {
     panic!("`NoPrefixesBytes` key was found to be a prefix, `AsBytes` impl is inconsistent")
+}
+
+/// The leaves immediately before and after a subtree, in the leaf linked list.
+pub(crate) struct SubtreeNeighbours<K, V, const PREFIX_LEN: usize> {
+    /// The leaf just before the minimum leaf of the subtree, or `None` if the subtree contains the
+    /// minimum leaf of the tree
+    previous: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
+    /// The leaf just after the maximum leaf of the subtree, or `None` if the subtree contains the
+    /// maximum leaf of the tree
+    next: OptionalLinkedLeafPtr<K, V, PREFIX_LEN>,
+}
+
+impl<K, V, const PREFIX_LEN: usize> SubtreeNeighbours<K, V, PREFIX_LEN> {
+    /// Find the leaves immediately before and after the given subtree.
+    ///
+    /// # Safety
+    ///  - `subtree` must be a live node of a tree with a well-formed leaf linked list.
+    ///  - There must be no concurrent modification of the tree for the duration of this function.
+    unsafe fn find(subtree: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>) -> Self {
+        // SAFETY: Covered by the safety requirements of this function. The references to the
+        // leaves only last for their own statements.
+        unsafe {
+            Self {
+                previous: minimum_unchecked(subtree).as_ref().value_ref().previous,
+                next: maximum_unchecked(subtree).as_ref().value_ref().next,
+            }
+        }
+    }
+}
+
+/// Add the leaf from an insert into the leaf linked list.
+///
+/// If the insert replaced an existing leaf in place, the new leaf takes the existing leaf's
+/// position in the list. If it replaced a whole subtree, the new leaf is linked in between
+/// `overwritten_subtree_neighbours`. Otherwise the new leaf is linked in next to its nearest
+/// sibling.
+///
+/// # Safety
+///  - `insert_result` must be the result of the most recent insert into the tree, and the tree must
+///    not have been modified since.
+///  - If `insert_result` has a [`LeafPlacement::ReplacedSubtree`], `overwritten_subtree_neighbours`
+///    must be `Some`, and must have been found with [`SubtreeNeighbours::find`] for the overwritten
+///    node right before the insert.
+///  - There must be no concurrent access to any leaf of the tree for the duration of this function.
+pub(crate) unsafe fn link_inserted_leaf<K, V, const PREFIX_LEN: usize>(
+    insert_result: &mut InsertResult<'_, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+    overwritten_subtree_neighbours: Option<SubtreeNeighbours<K, V, PREFIX_LEN>>,
+) {
+    let new_leaf_ptr = insert_result.leaf_node_ptr;
+
+    match &mut insert_result.leaf_placement {
+        LeafPlacement::ReplacedLeaf { old_leaf_node } => {
+            // The new leaf replaced the existing leaf in place, so it takes over the existing
+            // leaf's position in the list.
+            //
+            // SAFETY: There is no concurrent access to the new leaf or the siblings of the existing
+            // leaf, covered by the safety requirements of this function. The new leaf was created
+            // with no siblings.
+            unsafe { LinkedLeafNode::replace(new_leaf_ptr, old_leaf_node) };
+        },
+        LeafPlacement::AdjacentTo {
+            sibling: Sibling::Previous(previous_subtree),
+        } => {
+            // SAFETY: The sibling is a live node of the tree, and there is no concurrent
+            // modification, covered by the safety requirements of this function.
+            let previous_leaf = unsafe { maximum_unchecked(*previous_subtree) };
+            // SAFETY: There is no concurrent access to the new leaf or the siblings of
+            // `previous_leaf`, covered by the safety requirements of this function. The new leaf
+            // was created with no siblings, and it comes immediately after `previous_leaf`.
+            unsafe { LinkedLeafNode::insert_after(new_leaf_ptr, previous_leaf) };
+        },
+        LeafPlacement::AdjacentTo {
+            sibling: Sibling::Next(next_subtree),
+        } => {
+            // SAFETY: The sibling is a live node of the tree, and there is no concurrent
+            // modification, covered by the safety requirements of this function.
+            let next_leaf = unsafe { minimum_unchecked(*next_subtree) };
+            // SAFETY: There is no concurrent access to the new leaf or the siblings of
+            // `next_leaf`, covered by the safety requirements of this function. The new leaf was
+            // created with no siblings, and it comes immediately before `next_leaf`.
+            unsafe { LinkedLeafNode::insert_before(new_leaf_ptr, next_leaf) };
+        },
+        LeafPlacement::ReplacedSubtree { .. } => {
+            let SubtreeNeighbours { previous, next } = overwritten_subtree_neighbours
+                .expect("neighbours of the overwritten subtree should be found before the insert");
+            // The links of `previous` and `next` still point to leaves of the removed subtree,
+            // which were deallocated, so they are overwritten without being read.
+            //
+            // SAFETY: There is no concurrent access to the new leaf, `previous`, or `next`,
+            // covered by the safety requirements of this function. They were outside the removed
+            // subtree, so they are still live. The new leaf was created with no siblings.
+            unsafe { LinkedLeafNode::insert_between(new_leaf_ptr, previous, next) };
+        },
+    }
 }
 
 impl<K, V, const PREFIX_LEN: usize, A: Allocator> Drop for TreeMap<K, V, PREFIX_LEN, A> {
@@ -2669,6 +2799,68 @@ mod tests {
         assert_eq!(map.get([1, 2].as_ref()), Some(&'d'));
 
         assert_eq!(map.len(), 2);
+    }
+
+    #[test]
+    fn prefix_insert_overwrite_subtree_links() {
+        #[track_caller]
+        fn check(map: &TreeMap<Box<[u8]>, u32>, expected: &[(&[u8], u32)]) {
+            let _ = WellFormedChecker::check(map).expect("tree should be well-formed");
+
+            let forward: Vec<_> = map.iter().map(|(k, v)| (k.as_ref(), *v)).collect();
+            assert_eq!(forward, expected);
+
+            let mut backward: Vec<_> = map.iter().rev().map(|(k, v)| (k.as_ref(), *v)).collect();
+            backward.reverse();
+            assert_eq!(backward, expected);
+
+            assert_eq!(map.len(), expected.len());
+        }
+
+        let mut map = TreeMap::<Box<[u8]>, u32>::new();
+        for (idx, key) in [
+            [1, 1, 1],
+            [2, 1, 1],
+            [2, 1, 2],
+            [2, 2, 1],
+            [3, 1, 1],
+            [4, 1, 1],
+            [4, 1, 2],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            map.try_insert(Box::new(key), idx as u32).unwrap();
+        }
+
+        // Overwrite a subtree in the middle, with leaves on both sides
+        map.prefix_insert(Box::new([2]), 10);
+        check(
+            &map,
+            &[
+                (&[1, 1, 1], 0),
+                (&[2], 10),
+                (&[3, 1, 1], 4),
+                (&[4, 1, 1], 5),
+                (&[4, 1, 2], 6),
+            ],
+        );
+
+        // Overwrite a subtree at the end, which contains the maximum leaf
+        map.prefix_insert(Box::new([4]), 11);
+        check(
+            &map,
+            &[(&[1, 1, 1], 0), (&[2], 10), (&[3, 1, 1], 4), (&[4], 11)],
+        );
+
+        // Overwrite a subtree at the start, which contains the minimum leaf
+        map.try_insert(Box::new([1, 2, 1]), 12).unwrap();
+        map.prefix_insert(Box::new([1]), 13);
+        check(&map, &[(&[1], 13), (&[2], 10), (&[3, 1, 1], 4), (&[4], 11)]);
+
+        // Overwrite the whole tree
+        map.prefix_insert(Box::new([]), 14);
+        check(&map, &[(&[], 14)]);
     }
 
     #[test]
