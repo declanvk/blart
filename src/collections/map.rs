@@ -29,6 +29,8 @@ use crate::{
 mod entry;
 mod iterators;
 mod prefix_entry;
+#[cfg(feature = "std")]
+pub(crate) mod well_formed;
 pub use entry::*;
 pub use iterators::*;
 pub use prefix_entry::*;
@@ -2196,7 +2198,7 @@ mod tests {
             PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix,
             generate_keys_skewed, swap,
         },
-        visitor::WellFormedChecker,
+        visitor::WellFormedMapChecker,
     };
 
     #[test]
@@ -2805,7 +2807,7 @@ mod tests {
     fn prefix_insert_overwrite_subtree_links() {
         #[track_caller]
         fn check(map: &TreeMap<Box<[u8]>, u32>, expected: &[(&[u8], u32)]) {
-            let _ = WellFormedChecker::check(map).expect("tree should be well-formed");
+            let _ = WellFormedMapChecker::check(map).expect("tree should be well-formed");
 
             let forward: Vec<_> = map.iter().map(|(k, v)| (k.as_ref(), *v)).collect();
             assert_eq!(forward, expected);
@@ -2942,7 +2944,7 @@ mod tests {
 
         assert_eq!(tree.len(), 160);
 
-        let _ = WellFormedChecker::check(&tree).unwrap();
+        let _ = WellFormedMapChecker::check(&tree).unwrap();
     }
 
     #[test]
@@ -3001,8 +3003,8 @@ mod tests {
 
         assert_eq!(map.len(), 32);
         assert_eq!(after.len(), 32);
-        let _ = WellFormedChecker::check(&map).unwrap();
-        let _ = WellFormedChecker::check(&after).unwrap();
+        let _ = WellFormedMapChecker::check(&map).unwrap();
+        let _ = WellFormedMapChecker::check(&after).unwrap();
 
         assert!(map.into_values().eq(0..32));
         assert!(after.into_values().eq(32..64));
@@ -3020,8 +3022,8 @@ mod tests {
 
         assert_eq!(map.len(), 32);
         assert_eq!(after.len(), 31);
-        let _ = WellFormedChecker::check(&map).unwrap();
-        let _ = WellFormedChecker::check(&after).unwrap();
+        let _ = WellFormedMapChecker::check(&map).unwrap();
+        let _ = WellFormedMapChecker::check(&after).unwrap();
 
         assert!(map.into_values().eq(0..32));
         assert!(after.into_values().eq(33..64));
@@ -3039,8 +3041,8 @@ mod tests {
 
         assert!(map.is_empty());
         assert_eq!(split_all.len(), 64);
-        let _ = WellFormedChecker::check(&map).unwrap();
-        let _ = WellFormedChecker::check(&split_all).unwrap();
+        let _ = WellFormedMapChecker::check(&map).unwrap();
+        let _ = WellFormedMapChecker::check(&split_all).unwrap();
         assert!(split_all.values().copied().eq(0..64));
 
         // One after the last key
@@ -3048,8 +3050,8 @@ mod tests {
 
         assert_eq!(split_all.len(), 64);
         assert!(split_none.is_empty());
-        let _ = WellFormedChecker::check(&split_all).unwrap();
-        let _ = WellFormedChecker::check(&split_none).unwrap();
+        let _ = WellFormedMapChecker::check(&split_all).unwrap();
+        let _ = WellFormedMapChecker::check(&split_none).unwrap();
         assert!(split_all.values().copied().eq(0..64));
     }
 
@@ -3075,7 +3077,7 @@ mod tests {
 
         assert_eq!(map.len() + after.len() + last.len(), num_entries);
         for tree in [&map, &after, &last] {
-            let _ = WellFormedChecker::check(tree).unwrap();
+            let _ = WellFormedMapChecker::check(tree).unwrap();
         }
 
         assert!(
@@ -3147,7 +3149,7 @@ mod tests {
             assert!(result.is_err(), "split_off should have panicked");
             assert_eq!(map.len(), keys.len());
             assert!(map.keys().map(|key| &key.0).eq(keys.iter()));
-            let _ = WellFormedChecker::check(&map).unwrap();
+            let _ = WellFormedMapChecker::check(&map).unwrap();
         }
 
         check::<16>();

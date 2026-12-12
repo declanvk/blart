@@ -25,9 +25,9 @@ use std::{
 };
 
 use blart::{
-    map::{Entry, OccupiedEntry, PrefixEntry},
-    visitor::WellFormedChecker,
     AsBytes, TreeMap,
+    map::{Entry, OccupiedEntry, PrefixEntry},
+    visitor::WellFormedMapChecker,
 };
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
 
@@ -299,7 +299,7 @@ libfuzzer_sys::fuzz_target!(|actions: Vec<Action<AdversarialKey>>| {
     // Only check the structure, since a full check compares key bytes, which are allowed to be
     // inconsistent. The panic hook is silenced above, so print the error before aborting.
     for tree in [&tree, &other] {
-        if let Err(err) = WellFormedChecker::check_without_ordering(tree) {
+        if let Err(err) = WellFormedMapChecker::check_without_ordering(tree) {
             eprintln!("tree is not structurally well-formed: {err:?}");
             std::process::abort();
         }

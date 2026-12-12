@@ -3,7 +3,7 @@ use core::ops::Bound;
 
 use rand::{RngCore, SeedableRng, rngs::SmallRng};
 
-use crate::{TreeMap, visitor::WellFormedChecker};
+use crate::{TreeMap, visitor::WellFormedMapChecker};
 
 /// Build a tree with a small `PREFIX_LEN` from keys which share long runs of
 /// bytes, so that most inner nodes have prefixes which are skipped by the
@@ -134,7 +134,7 @@ fn optimistic_descent_with_long_shared_runs<const PREFIX_LEN: usize>(seed: u64) 
             model.remove(q),
             "remove {q:?} PREFIX_LEN {PREFIX_LEN}, seed {seed}"
         );
-        WellFormedChecker::check(&tree).unwrap_or_else(|err| {
+        WellFormedMapChecker::check(&tree).unwrap_or_else(|err| {
             panic!(
                 "tree malformed after removing {q:?}, PREFIX_LEN {PREFIX_LEN}, seed {seed}: {err}"
             )

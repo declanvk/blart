@@ -544,7 +544,7 @@ mod tests {
 
         assert_eq!(*tree.try_entry(5).unwrap().or_insert_with(|| 1), 1);
         assert_eq!(tree.try_entry(255).unwrap().insert_entry(2).remove(), 2);
-        let _ = crate::visitor::WellFormedChecker::check(&tree).unwrap();
+        let _ = crate::visitor::WellFormedMapChecker::check(&tree).unwrap();
     }
 
     #[cfg(feature = "std")]
@@ -598,7 +598,7 @@ mod tests {
                 .remove(),
             3
         );
-        let _ = crate::visitor::WellFormedChecker::check(&tree).unwrap();
+        let _ = crate::visitor::WellFormedMapChecker::check(&tree).unwrap();
     }
 
     #[cfg(feature = "std")]
@@ -683,7 +683,7 @@ mod tests {
             4
         );
 
-        let _ = crate::visitor::WellFormedChecker::check(&tree).unwrap();
+        let _ = crate::visitor::WellFormedMapChecker::check(&tree).unwrap();
     }
 
     #[cfg(feature = "std")]
@@ -693,7 +693,7 @@ mod tests {
 
         assert_eq!(tree.entry([]).insert_entry(0).remove(), 0);
 
-        let _ = crate::visitor::WellFormedChecker::check(&tree).unwrap();
+        let _ = crate::visitor::WellFormedMapChecker::check(&tree).unwrap();
     }
 
     #[cfg(feature = "std")]
@@ -708,6 +708,6 @@ mod tests {
         assert_eq!(tree.entry([2, 0]).insert_entry(2).get(), &2);
 
         assert_eq!(tree.values().copied().collect::<Vec<_>>(), [0, 1, 2, 3]);
-        let _ = crate::visitor::WellFormedChecker::check(&tree).unwrap();
+        let _ = crate::visitor::WellFormedMapChecker::check(&tree).unwrap();
     }
 }

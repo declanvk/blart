@@ -2,12 +2,14 @@ use alloc::{alloc::Global, boxed::Box, vec::Vec};
 
 use super::*;
 use crate::{
-    raw::{LinkedLeafValue, LinkedOpaqueNodePtr, NodeType, deallocate_tree, search_unchecked},
+    raw::{
+        LinkedLeafValue, LinkedOpaqueNodePtr, NodeType, deallocate_tree, search_unchecked,
+        visitor::WellFormedTreeChecker,
+    },
     testing::{
         PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix, generate_keys_skewed,
         setup_tree_from_entries,
     },
-    visitor::WellFormedChecker,
 };
 
 type Key = Box<[u8]>;
@@ -53,7 +55,8 @@ unsafe fn check_side<const PREFIX_LEN: usize>(
     expected: &[Key],
 ) {
     // SAFETY: Covered by the safety requirements of this function
-    let stats = unsafe { WellFormedChecker::check_tree(root) }.expect("tree should be well-formed");
+    let stats =
+        unsafe { WellFormedTreeChecker::check_tree(root) }.expect("tree should be well-formed");
     assert_eq!(stats.num_leaf, expected.len());
 
     // SAFETY: Covered by the safety requirements of this function

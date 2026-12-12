@@ -257,7 +257,7 @@ mod tests {
             PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix,
             generate_keys_skewed, swap,
         },
-        visitor::WellFormedChecker,
+        visitor::WellFormedMapChecker,
     };
 
     #[track_caller]
@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(new_tree.len(), tree.len());
         assert_eq!(new_tree, tree);
 
-        let _ = WellFormedChecker::check(&new_tree).expect("tree should be well-formed");
+        let _ = WellFormedMapChecker::check(&new_tree).expect("tree should be well-formed");
     }
 
     #[test]
