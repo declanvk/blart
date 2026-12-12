@@ -4,13 +4,11 @@
 use alloc::alloc::Global;
 use alloc::boxed::Box;
 use core::iter;
-#[cfg(test)]
-use core::mem::ManuallyDrop;
 
 #[cfg(test)]
 use crate::{
-    AsBytes, TreeMap,
-    raw::{InsertPrefixError, InsertResult, LinkedLeafValue, LinkedOpaqueNodePtr},
+    AsBytes,
+    raw::{InsertPrefixError, InsertResult, LeafNode, NodePtr, OpaqueNodePtr},
 };
 
 /// This function swaps the elements of a 2-tuple.
@@ -330,43 +328,61 @@ pub fn generate_key_with_prefix<const KEY_LENGTH: usize>(
         .map(move |key| apply_expansions_to_key(&key, &full_key_template, &sorted_expansions))
 }
 
+/// Insert the key-value pair into the tree.
+///
+/// The leaves of the tree only hold the given values, they are not linked
+/// together like the leaves of a `TreeMap`.
+///
+/// # Safety
+///  - There must be no other access to the tree for the duration of this function.
 #[cfg(test)]
 pub(crate) unsafe fn insert_unchecked<'a, K, V, const PREFIX_LEN: usize>(
-    root: LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
+    root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key: K,
     value: V,
-) -> Result<InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>, InsertPrefixError>
+) -> Result<InsertResult<'a, K, V, PREFIX_LEN>, InsertPrefixError>
 where
     K: AsBytes + 'a,
     V: 'a,
 {
     use crate::raw::search_for_insert_point;
 
-    let insert_point = unsafe { search_for_insert_point(root, key.as_bytes())? };
-    let mut insert_result =
-        unsafe { insert_point.apply(key, LinkedLeafValue::new(value), &Global) };
-
-    // Add the new leaf to the leaf linked list, the same way that `TreeMap` does
-    unsafe { crate::collections::map::link_inserted_leaf(&mut insert_result, None) };
-
-    Ok(insert_result)
+    // SAFETY: Covered by the safety requirements of this function
+    unsafe {
+        let insert_point = search_for_insert_point(root, key.as_bytes())?;
+        Ok(insert_point.apply(key, value, &Global))
+    }
 }
 
+/// Build a tree from the given entries, which must not be empty. The caller
+/// owns the returned tree, and must deallocate it.
+///
+/// The leaves of the tree only hold the given values, they are not linked
+/// together like the leaves of a `TreeMap`. If a key is repeated, the later
+/// value replaces the earlier one.
+///
+/// # Panics
+///  - Panics if there are no entries, or if one key is a prefix of another.
 #[cfg(test)]
 pub(crate) fn setup_tree_from_entries<K, V, const PREFIX_LEN: usize>(
-    entries_it: impl Iterator<Item = (K, V)>,
-) -> LinkedOpaqueNodePtr<K, V, PREFIX_LEN>
+    mut entries_it: impl Iterator<Item = (K, V)>,
+) -> OpaqueNodePtr<K, V, PREFIX_LEN>
 where
     K: AsBytes,
 {
-    let mut tree = TreeMap::with_prefix_len();
+    let (key, value) = entries_it
+        .next()
+        .expect("there should be at least one entry");
+    let mut root = NodePtr::allocate_node_ptr(LeafNode::new(key, value), &Global).to_opaque();
 
     for (key, value) in entries_it {
-        let _ = tree.try_insert(key, value).unwrap();
+        // SAFETY: The tree was created in this function, so there is no other access to it
+        root = unsafe { insert_unchecked(root, key, value) }
+            .unwrap()
+            .new_root;
     }
 
-    // Leak the tree so that the nodes are not deallocated, the caller takes ownership.
-    ManuallyDrop::new(tree).state.as_ref().unwrap().root
+    root
 }
 
 // disabled for miri because the run-time is too large, and this does not test

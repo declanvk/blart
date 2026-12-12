@@ -249,8 +249,7 @@ mod tests {
         assert_eq!(header.read_prefix(), &original_prefix);
 
         // This key is far too short
-        let leaf_ptr =
-            NodePtr::allocate_node_ptr(LeafNode::with_no_siblings([0u8; 4], ()), &Global);
+        let leaf_ptr = NodePtr::allocate_node_ptr(LeafNode::new([0u8; 4], ()), &Global);
 
         let result = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: This test has exclusive access to both the header and the leaf, so

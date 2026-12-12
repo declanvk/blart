@@ -51,12 +51,31 @@ mod tests {
     };
 
     use crate::{
+        AsBytes,
         raw::{
-            LeafNode, LinkedOpaqueNodePtr, NodePtr, OpaqueNodePtr, deallocate_tree,
-            maximum_unchecked, minimum_unchecked,
+            LeafNode, NodePtr, OpaqueNodePtr, deallocate_tree, maximum_unchecked,
+            minimum_unchecked, search_for_insert_point,
         },
-        testing::{generate_key_fixed_length, generate_keys_skewed, insert_unchecked},
+        testing::{generate_key_fixed_length, generate_keys_skewed},
     };
+
+    /// Insert the key-value pair into the tree, returning the new root.
+    ///
+    /// # Safety
+    ///  - There must be no other access to the tree for the duration of this function.
+    unsafe fn insert<K: AsBytes, V>(
+        root: OpaqueNodePtr<K, V, 16>,
+        key: K,
+        value: V,
+    ) -> OpaqueNodePtr<K, V, 16> {
+        // SAFETY: Covered by the safety requirements of this function
+        unsafe {
+            search_for_insert_point(root, key.as_bytes())
+                .unwrap()
+                .apply(key, value, &Global)
+                .new_root
+        }
+    }
 
     #[test]
     fn leaf_tree_min_max_same() {
@@ -84,14 +103,11 @@ mod tests {
         };
 
         let mut keys = generate_key_fixed_length([VALUE_STOPS; 3]);
-        let mut root: LinkedOpaqueNodePtr<[u8; 3], usize, 16> = NodePtr::allocate_node_ptr(
-            LeafNode::with_no_siblings(keys.next().unwrap(), 0),
-            &Global,
-        )
-        .to_opaque();
+        let mut root: OpaqueNodePtr<[u8; 3], usize, 16> =
+            NodePtr::allocate_node_ptr(LeafNode::new(keys.next().unwrap(), 0), &Global).to_opaque();
 
         for (idx, key) in keys.enumerate() {
-            root = unsafe { insert_unchecked(root, key, idx + 1).unwrap().new_root };
+            root = unsafe { insert(root, key, idx + 1) };
         }
 
         let min_leaf = unsafe { minimum_unchecked(root) };
@@ -117,14 +133,11 @@ mod tests {
     fn skewed_tree_min_max() {
         let mut keys = generate_keys_skewed(12);
 
-        let mut root: LinkedOpaqueNodePtr<Box<[u8]>, usize, 16> = NodePtr::allocate_node_ptr(
-            LeafNode::with_no_siblings(keys.next().unwrap(), 0),
-            &Global,
-        )
-        .to_opaque();
+        let mut root: OpaqueNodePtr<Box<[u8]>, usize, 16> =
+            NodePtr::allocate_node_ptr(LeafNode::new(keys.next().unwrap(), 0), &Global).to_opaque();
 
         for (idx, key) in keys.enumerate() {
-            root = unsafe { insert_unchecked(root, key, idx + 1).unwrap().new_root };
+            root = unsafe { insert(root, key, idx + 1) };
         }
 
         let min_leaf = unsafe { minimum_unchecked(root) };
