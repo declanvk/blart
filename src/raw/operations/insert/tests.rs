@@ -16,7 +16,7 @@ use crate::{
         LinkedOpaqueNodePtr, NodePtr, NodeType, deallocate_tree, search_unchecked,
     },
     testing::{generate_keys_skewed, insert_unchecked, setup_tree_from_entries},
-    visitor::WellFormedChecker,
+    visitor::WellFormedMapChecker,
 };
 
 #[test]
@@ -497,7 +497,7 @@ fn insert_keys_with_long_shared_runs<const PREFIX_LEN: usize>(seed: u64) {
             }
         }
 
-        WellFormedChecker::check(&tree).unwrap_or_else(|err| {
+        WellFormedMapChecker::check(&tree).unwrap_or_else(|err| {
             panic!(
                 "tree malformed after inserting {key:?}, PREFIX_LEN {PREFIX_LEN}, seed {seed}: \
                  {err}"

@@ -11,9 +11,9 @@
 
 use core::cell::Cell;
 
-use blart::{AsBytes, NoPrefixesBytes, TreeMap, visitor::WellFormedChecker};
+use blart::{AsBytes, NoPrefixesBytes, TreeMap, visitor::WellFormedMapChecker};
 
-/// A malicious `AsBytes` implemenetor that is non-deterministic.
+/// A malicious `AsBytes` implementer that is non-deterministic.
 ///
 /// The first call returns `first`, every later call returns `rest`.
 struct Adversary {
@@ -54,7 +54,7 @@ impl AsBytes for Adversary {
 /// Use every leaf in the tree and then remove them all, to surface any dangling pointers left by
 /// an earlier operation.
 fn exercise(mut map: TreeMap<Adversary, u32>) {
-    let _ = WellFormedChecker::check_without_ordering(&map).unwrap();
+    let _ = WellFormedMapChecker::check_without_ordering(&map).unwrap();
 
     while map.pop_last().is_some() {}
     assert!(map.is_empty());

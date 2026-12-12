@@ -4,16 +4,16 @@
 #![feature(btree_entry_insert)]
 
 use std::{
-    collections::{hash_map::RandomState, BTreeMap},
+    collections::{BTreeMap, hash_map::RandomState},
     hash::BuildHasher,
     mem,
     ops::Bound,
 };
 
 use blart::{
-    map::{PrefixEntry, PrefixOccupied},
-    visitor::WellFormedChecker,
     TreeMap,
+    map::{PrefixEntry, PrefixOccupied},
+    visitor::WellFormedMapChecker,
 };
 
 mod common;
@@ -296,7 +296,7 @@ libfuzzer_sys::fuzz_target!(|actions: Vec<Action<Box<[u8]>>>| {
                     oracle
                 );
                 assert_eq!(tree_removed.len(), oracle_removed.len());
-                let _ = WellFormedChecker::check(&tree_removed)
+                let _ = WellFormedMapChecker::check(&tree_removed)
                     .expect("split off tree should be well-formed");
 
                 other_tree = tree_removed;
@@ -310,7 +310,7 @@ libfuzzer_sys::fuzz_target!(|actions: Vec<Action<Box<[u8]>>>| {
 
         assert!(tree.iter().eq(oracle.iter()), "{:?} != {:?}", tree, oracle);
         assert_eq!(tree.len(), oracle.len());
-        let _ = WellFormedChecker::check(&tree).expect("tree should be well-formed");
+        let _ = WellFormedMapChecker::check(&tree).expect("tree should be well-formed");
     }
 });
 

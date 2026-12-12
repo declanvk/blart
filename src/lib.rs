@@ -62,7 +62,15 @@ pub mod testing;
 
 pub use bytes::*;
 pub use collections::*;
-pub use raw::{OpaqueNodePtr, visitor};
+pub use raw::OpaqueNodePtr;
+
+pub mod visitor {
+    //! Utilities for inspecting the trie structure.
+
+    #[cfg(feature = "std")]
+    pub use crate::collections::map::well_formed::WellFormedMapChecker;
+    pub use crate::raw::visitor::*;
+}
 
 #[doc = include_str!("../README.md")]
 #[cfg(doctest)]
