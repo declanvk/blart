@@ -14,12 +14,14 @@ use core::{
 
 use crate::{
     AsBytes, NoPrefixesBytes,
+    collections::map::linked_leaf::{
+        LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, OptionalLinkedLeafPtr,
+    },
     raw::{
         DeletePoint, DeleteResult, InsertKind, InsertPoint, InsertPrefixError, InsertResult,
-        LeafNode, LeafPlacement, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
-        OptionalLinkedLeafPtr, PrefixInsertPoint, Sibling, SplitOffResult, clone_unchecked,
-        deallocate_tree, find_maximum_to_delete, find_minimum_to_delete, maximum_unchecked,
-        minimum_unchecked, prefix_search_unchecked, search_for_delete_point,
+        LeafNode, LeafPlacement, NodePtr, PrefixInsertPoint, Sibling, SplitOffResult,
+        clone_unchecked, deallocate_tree, find_maximum_to_delete, find_minimum_to_delete,
+        maximum_unchecked, minimum_unchecked, prefix_search_unchecked, search_for_delete_point,
         search_for_insert_point, search_for_prefix_insert_point, search_unchecked,
         split_off_unchecked,
     },
@@ -28,6 +30,7 @@ use crate::{
 
 mod entry;
 mod iterators;
+pub(crate) mod linked_leaf;
 mod prefix_entry;
 #[cfg(feature = "std")]
 pub(crate) mod pretty_printer;
@@ -3299,7 +3302,7 @@ mod custom_allocator_tests {
                 core::mem::size_of::<
                     crate::raw::InnerNode4<
                         &core::ffi::CStr,
-                        crate::raw::LinkedLeafValue<
+                        crate::map::linked_leaf::LinkedLeafValue<
                             &core::ffi::CStr,
                             i32,
                             { crate::map::DEFAULT_PREFIX_LEN },
@@ -3307,7 +3310,7 @@ mod custom_allocator_tests {
                         { crate::map::DEFAULT_PREFIX_LEN },
                     >,
                 >() + (2 * core::mem::size_of::<
-                    crate::raw::LinkedLeafNode<
+                    crate::map::linked_leaf::LinkedLeafNode<
                         &core::ffi::CStr,
                         i32,
                         { crate::map::DEFAULT_PREFIX_LEN },

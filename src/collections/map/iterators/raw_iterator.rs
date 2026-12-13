@@ -1,6 +1,6 @@
 use core::{alloc::Allocator, fmt};
 
-use crate::raw::{LinkedLeafNode, NodePtr};
+use crate::{collections::map::linked_leaf::LinkedLeafNode, raw::NodePtr};
 
 type LeafPtr<K, V, const PREFIX_LEN: usize> = NodePtr<PREFIX_LEN, LinkedLeafNode<K, V, PREFIX_LEN>>;
 

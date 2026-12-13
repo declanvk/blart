@@ -8,10 +8,8 @@ use std::{
 
 use crate::{
     TreeMap,
-    raw::{
-        LinkedLeafValue,
-        visitor::{DotPrinterSettings, print_tree},
-    },
+    collections::map::linked_leaf::LinkedLeafValue,
+    raw::visitor::{DotPrinterSettings, print_tree},
 };
 
 /// Prints a [`TreeMap`] in "dot" notation.

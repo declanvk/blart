@@ -4,10 +4,8 @@ use core::alloc::Allocator;
 use super::{DEFAULT_PREFIX_LEN, OccupiedEntry, SubtreeIter, SubtreeIterMut, TreeMap, VacantEntry};
 use crate::{
     AsBytes,
-    raw::{
-        ConcreteNodePtr, DeletePoint, LinkedLeafNode, LinkedLeafValue, NodePtr, OverwritePoint,
-        PrefixInsertPoint,
-    },
+    collections::map::linked_leaf::{LinkedLeafNode, LinkedLeafValue},
+    raw::{ConcreteNodePtr, DeletePoint, NodePtr, OverwritePoint, PrefixInsertPoint},
 };
 
 /// A view into an occupied subtree in a [`TreeMap`].

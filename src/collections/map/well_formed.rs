@@ -6,8 +6,9 @@ use core::{alloc::Allocator, cmp::Ordering, marker::PhantomData};
 
 use crate::{
     AsBytes, TreeMap,
+    collections::map::linked_leaf::{LinkedLeafValue, LinkedOpaqueNodePtr},
     raw::{
-        LeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr,
+        LeafNode, NodePtr,
         visitor::{MalformedTreeError, WellFormedTreeChecker, WellFormedTreeStats},
     },
 };

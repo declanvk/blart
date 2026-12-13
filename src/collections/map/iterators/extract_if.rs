@@ -3,9 +3,9 @@ use core::{alloc::Allocator, iter::FusedIterator, ops::Bound};
 use super::RawIterator;
 use crate::{
     AsBytes,
-    collections::map::TreeMap,
+    collections::map::{TreeMap, linked_leaf::LinkedLeafNode},
     map::{find_leaf_pointer_for_bound, validate_range_bounds},
-    raw::{LinkedLeafNode, NodePtr, search_for_delete_point},
+    raw::{NodePtr, search_for_delete_point},
 };
 
 /// An iterator which uses a closure to determine if an element should be
