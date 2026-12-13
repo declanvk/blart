@@ -4,9 +4,8 @@ use core::{alloc::Allocator, mem::replace};
 use super::DEFAULT_PREFIX_LEN;
 use crate::{
     AsBytes, TreeMap,
-    raw::{
-        DeletePoint, InsertParentNodeChange, InsertPoint, InsertResult, LinkedLeafValue, TreePath,
-    },
+    collections::map::linked_leaf::{LinkedLeafNode, LinkedLeafValue},
+    raw::{DeletePoint, InsertParentNodeChange, InsertPoint, InsertResult, TreePath},
 };
 
 /// A view into an occupied entry in a [`TreeMap`]. It is part of the [`Entry`]
@@ -159,7 +158,7 @@ impl<'a, K: AsBytes, V, A: Allocator, const PREFIX_LEN: usize>
             None => {
                 let leaf_node_ptr: crate::raw::NodePtr<
                     PREFIX_LEN,
-                    crate::raw::LinkedLeafNode<K, V, PREFIX_LEN>,
+                    LinkedLeafNode<K, V, PREFIX_LEN>,
                 > = self.map.init_tree(self.key, value);
 
                 DeletePoint {

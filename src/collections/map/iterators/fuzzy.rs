@@ -3,8 +3,9 @@ use core::{alloc::Allocator, iter::FusedIterator, mem::MaybeUninit};
 
 use crate::{
     AsBytes, TreeMap,
+    collections::map::linked_leaf::LinkedOpaqueNodePtr,
     map::DEFAULT_PREFIX_LEN,
-    raw::{InnerNode, LeafNode, LinkedOpaqueNodePtr, OpaqueNodePtr, match_concrete_node_ptr},
+    raw::{InnerNode, LeafNode, OpaqueNodePtr, match_concrete_node_ptr},
 };
 
 pub(crate) struct StackArena {

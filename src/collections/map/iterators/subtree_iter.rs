@@ -4,8 +4,9 @@ use core::{alloc::Allocator, iter::FusedIterator, marker::PhantomData};
 use super::RawIterator;
 use crate::{
     AsBytes, TreeMap,
+    collections::map::linked_leaf::LinkedOpaqueNodePtr,
     map::DEFAULT_PREFIX_LEN,
-    raw::{LinkedOpaqueNodePtr, maximum_unchecked, minimum_unchecked},
+    raw::{maximum_unchecked, minimum_unchecked},
 };
 
 macro_rules! implement_prefix_iter {
