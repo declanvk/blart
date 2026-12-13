@@ -1,4 +1,3 @@
-use core::alloc::Allocator;
 use std::{
     fmt,
     io::{self, Write},
@@ -6,12 +5,14 @@ use std::{
 };
 
 use crate::{
-    AsBytes, TreeMap,
-    raw::{InnerNode, LinkedLeafNode, LinkedLeafValue, LinkedOpaqueNodePtr, NodePtr, NodeType},
-    visitor::{Visitable, Visitor},
+    AsBytes,
+    raw::{
+        InnerNode, LeafNode, NodeType, OpaqueNodePtr,
+        visitor::{Visitable, Visitor},
+    },
 };
 
-/// Settings which customize the output of the [`DotPrinter`] visitor.
+/// Settings which customize the output of the [`DotPrinter`][crate::visitor::DotPrinter] visitor.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DotPrinterSettings {
@@ -19,79 +20,52 @@ pub struct DotPrinterSettings {
     pub display_node_address: bool,
 }
 
+/// The type of function used to format the value stored in each leaf, see
+/// [`print_tree`].
+pub(crate) type ValueFmt<'a, T> = &'a dyn Fn(&T, &mut fmt::Formatter<'_>) -> fmt::Result;
+
 /// A visitor of the radix trie that will print the tree in "dot" notation.
 ///
 /// See ['DOT Language | Graphviz'](https://graphviz.org/doc/info/lang.html) for
 /// information about syntax and example of the language.
-#[derive(Debug)]
-pub struct DotPrinter<O: Write, K, V> {
+struct DotVisitor<'a, O, K, T> {
     output: O,
     next_id: usize,
     settings: DotPrinterSettings,
     key_fmt: fn(&K, &mut fmt::Formatter<'_>) -> fmt::Result,
-    value_fmt: fn(&V, &mut fmt::Formatter<'_>) -> fmt::Result,
+    value_fmt: ValueFmt<'a, T>,
 }
 
-impl<O: Write, K, V> DotPrinter<O, K, V> {
-    /// Write the dot-format of the given tree to the given output.
-    pub fn print<const PREFIX_LEN: usize, A: Allocator>(
-        output: O,
-        tree: &TreeMap<K, V, PREFIX_LEN, A>,
-        settings: DotPrinterSettings,
-    ) -> Option<io::Result<()>>
-    where
-        K: fmt::Display,
-        V: fmt::Display,
-    {
-        Self::print_with_fmt(
-            output,
-            tree,
-            settings,
-            <K as fmt::Display>::fmt,
-            <V as fmt::Display>::fmt,
-        )
-    }
+/// Write the dot-format of the given tree to the given output.
+///
+/// `value_fmt` formats the value stored in each leaf.
+///
+/// # Safety
+///  - For the duration of this function, the given node and all its children nodes must not get
+///    mutated.
+// TODO: Add a public entry point once there is a public type that owns a tree
+// without linked leaves.
+pub(crate) unsafe fn print_tree<O: Write, K, T, const PREFIX_LEN: usize>(
+    output: O,
+    tree: OpaqueNodePtr<K, T, PREFIX_LEN>,
+    settings: DotPrinterSettings,
+    key_fmt: fn(&K, &mut fmt::Formatter<'_>) -> fmt::Result,
+    value_fmt: ValueFmt<'_, T>,
+) -> io::Result<()> {
+    let mut visitor = DotVisitor {
+        output,
+        next_id: 0,
+        settings,
+        key_fmt,
+        value_fmt,
+    };
 
-    /// Write the dot-format of the given tree to the given output.
-    pub fn print_with_fmt<const PREFIX_LEN: usize, A: Allocator>(
-        output: O,
-        tree: &TreeMap<K, V, PREFIX_LEN, A>,
-        settings: DotPrinterSettings,
-        key_fmt: fn(&K, &mut fmt::Formatter<'_>) -> fmt::Result,
-        value_fmt: fn(&V, &mut fmt::Formatter<'_>) -> fmt::Result,
-    ) -> Option<io::Result<()>> {
-        tree.state.as_ref().map(|state| {
-            // SAFETY: Since we get a reference to the `TreeMap`, we know the
-            // node and all descendants will not be mutated
-            unsafe { Self::print_tree(output, &state.root, settings, key_fmt, value_fmt) }
-        })
-    }
+    visitor.output_prelude()?;
+    let _ = tree.visit_with(&mut visitor)?;
+    visitor.output_epilogue()
+}
 
-    /// Write the dot-format of the given tree to the given output.
-    ///
-    /// # Safety
-    ///  - For the duration of this function, the given node and all its children nodes must not get
-    ///    mutated.
-    pub(crate) unsafe fn print_tree<const PREFIX_LEN: usize>(
-        output: O,
-        tree: &LinkedOpaqueNodePtr<K, V, PREFIX_LEN>,
-        settings: DotPrinterSettings,
-        key_fmt: fn(&K, &mut fmt::Formatter<'_>) -> fmt::Result,
-        value_fmt: fn(&V, &mut fmt::Formatter<'_>) -> fmt::Result,
-    ) -> io::Result<()> {
-        let mut visitor = DotPrinter {
-            output,
-            next_id: 0,
-            settings,
-            key_fmt,
-            value_fmt,
-        };
-
-        visitor.output_prelude()?;
-        let _ = tree.visit_with(&mut visitor)?;
-        visitor.output_epilogue()
-    }
-
+impl<O: Write, K, T> DotVisitor<'_, O, K, T> {
     fn output_prelude(&mut self) -> io::Result<()> {
         writeln!(self.output, "strict digraph G {{")?;
         writeln!(self.output, "node [shape=record]")
@@ -109,7 +83,7 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
 
     fn write_inner_node<N, const PREFIX_LEN: usize>(&mut self, inner_node: &N) -> io::Result<usize>
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>,
+        N: InnerNode<PREFIX_LEN, Key = K, Value = T>,
     {
         let header = inner_node.header();
         let node_id = self.get_id();
@@ -162,8 +136,7 @@ impl<O: Write, K, V> DotPrinter<O, K, V> {
     }
 }
 
-impl<K, V, O, const PREFIX_LEN: usize> Visitor<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
-    for DotPrinter<O, K, V>
+impl<K, T, O, const PREFIX_LEN: usize> Visitor<K, T, PREFIX_LEN> for DotVisitor<'_, O, K, T>
 where
     O: Write,
 {
@@ -179,19 +152,18 @@ where
 
     fn visit_inner_node<N>(&mut self, t: &N) -> Self::Output
     where
-        N: InnerNode<PREFIX_LEN, Key = K, Value = LinkedLeafValue<K, V, PREFIX_LEN>>
-            + Visitable<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+        N: InnerNode<PREFIX_LEN, Key = K, Value = T> + Visitable<K, T, PREFIX_LEN>,
     {
         self.write_inner_node(t)
     }
 
-    fn visit_leaf(&mut self, t: &LinkedLeafNode<K, V, PREFIX_LEN>) -> Self::Output {
+    fn visit_leaf(&mut self, t: &LeafNode<K, T, PREFIX_LEN>) -> Self::Output {
         let key = OverrideDisplay {
             value: t.key_ref(),
             fmt_fn: self.key_fmt,
         };
         let value = OverrideDisplay {
-            value: t.value_ref().value_ref(),
+            value: t.value_ref(),
             fmt_fn: self.value_fmt,
         };
 
@@ -202,15 +174,11 @@ where
         if self.settings.display_node_address {
             writeln!(
                 self.output,
-                "{{<h0> {:p}}} | {{{:?}}} | {{{}}} | {{{}}} | {{{:p} {:p}}} }}\"]",
+                "{{<h0> {:p}}} | {{{:?}}} | {{{}}} | {{{}}} }}\"]",
                 ptr::from_ref(t),
                 NodeType::Leaf,
                 key,
                 value,
-                t.value_ref()
-                    .previous
-                    .map_or(ptr::null_mut(), NodePtr::to_ptr),
-                t.value_ref().next.map_or(ptr::null_mut(), NodePtr::to_ptr),
             )?;
         } else {
             writeln!(
@@ -226,13 +194,15 @@ where
     }
 }
 
-#[derive(Debug)]
-struct OverrideDisplay<'a, T> {
+struct OverrideDisplay<'a, T, F> {
     value: &'a T,
-    fmt_fn: fn(&T, &mut fmt::Formatter<'_>) -> fmt::Result,
+    fmt_fn: F,
 }
 
-impl<T> fmt::Display for OverrideDisplay<'_, T> {
+impl<T, F> fmt::Display for OverrideDisplay<'_, T, F>
+where
+    F: Fn(&T, &mut fmt::Formatter<'_>) -> fmt::Result,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         (self.fmt_fn)(self.value, f)
     }
@@ -241,7 +211,7 @@ impl<T> fmt::Display for OverrideDisplay<'_, T> {
 /// Print a given value using the [`Debug::fmt`] implementation.
 ///
 /// This function can be used to override the formatting of key or value types
-/// when printing with [`DotPrinter`].
+/// when printing with [`DotPrinter`][crate::visitor::DotPrinter].
 ///
 /// # Errors
 ///
@@ -256,7 +226,7 @@ pub fn debug_as_display_fmt(value: &impl fmt::Debug, f: &mut fmt::Formatter) -> 
 /// Print the string "\[null\]".
 ///
 /// This function can be used to override the formatting of key or value types
-/// when printing with [`DotPrinter`].
+/// when printing with [`DotPrinter`][crate::visitor::DotPrinter].
 ///
 /// # Errors
 ///
@@ -269,7 +239,7 @@ pub fn null_display_fmt(_value: &impl fmt::Debug, f: &mut fmt::Formatter) -> fmt
 /// Print the byte representation of the given value as returned by [`AsBytes`].
 ///
 /// This function can be used to override the formatting of key or value types
-/// when printing with [`DotPrinter`].
+/// when printing with [`DotPrinter`][crate::visitor::DotPrinter].
 ///
 /// # Errors
 ///
@@ -281,39 +251,7 @@ pub fn bytes_display_fmt(value: &impl AsBytes, f: &mut fmt::Formatter) -> fmt::R
 
 #[cfg(test)]
 mod tests {
-    use alloc::{string::String, vec::Vec};
-
-    #[cfg(not(miri))]
-    use expect_test::expect_file;
-
     use super::*;
-    use crate::testing::swap;
-
-    #[test]
-    #[cfg(not(miri))]
-    fn simple_tree_output_to_dot() {
-        let tree: TreeMap<_, _> = crate::testing::generate_key_fixed_length([3, 3])
-            .enumerate()
-            .map(swap)
-            .collect();
-
-        let mut buffer = Vec::new();
-
-        DotPrinter::print_with_fmt(
-            &mut buffer,
-            &tree,
-            DotPrinterSettings {
-                display_node_address: false,
-            },
-            debug_as_display_fmt,
-            <usize as fmt::Display>::fmt,
-        )
-        .unwrap()
-        .unwrap();
-
-        let output = String::from_utf8(buffer).unwrap();
-        expect_file!["./pretty_printer/simple_tree_output_to_dot.expect"].assert_eq(&output);
-    }
 
     #[test]
     fn debug_display_fmt_works() {
@@ -367,22 +305,5 @@ mod tests {
             }
         );
         assert_eq!(output, "[1, 2, 3, 4]");
-    }
-
-    #[test]
-    fn print_empty_tree_returns_none() {
-        let tree: TreeMap<u8, u8> = TreeMap::new();
-        let mut buffer = Vec::new();
-
-        let result = DotPrinter::print_with_fmt(
-            &mut buffer,
-            &tree,
-            DotPrinterSettings::default(),
-            debug_as_display_fmt,
-            debug_as_display_fmt,
-        );
-
-        assert!(result.is_none());
-        assert!(buffer.is_empty());
     }
 }

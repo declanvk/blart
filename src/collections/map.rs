@@ -30,6 +30,8 @@ mod entry;
 mod iterators;
 mod prefix_entry;
 #[cfg(feature = "std")]
+pub(crate) mod pretty_printer;
+#[cfg(feature = "std")]
 pub(crate) mod well_formed;
 pub use entry::*;
 pub use iterators::*;
