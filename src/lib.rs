@@ -68,7 +68,9 @@ pub mod visitor {
     //! Utilities for inspecting the trie structure.
 
     #[cfg(feature = "std")]
-    pub use crate::collections::map::well_formed::WellFormedMapChecker;
+    pub use crate::collections::map::{
+        pretty_printer::DotPrinter, well_formed::WellFormedMapChecker,
+    };
     pub use crate::raw::visitor::*;
 }
 
