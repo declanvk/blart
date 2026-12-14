@@ -337,8 +337,6 @@ impl<K: AsBytes, V, const PREFIX_LEN: usize> Error for MalformedTreeError<K, V, 
 /// This checker will only return a single issue at a time. A tree is only
 /// "well-formed" (by the definition given above) if the checker returns
 /// `Ok(())`.
-// TODO: Add a public entry point (like `check_tree`) once there is a public
-// type that owns a tree without linked leaves.
 #[derive(Debug)]
 pub struct WellFormedTreeChecker<K, V, const PREFIX_LEN: usize> {
     /// If `false`, skip every check that calls [`AsBytes::as_bytes`].
@@ -362,7 +360,7 @@ where
         tree: &Tree<K, V, PREFIX_LEN, A>,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
         match &tree.state {
-            // SAFETY: Since we get a reference to the TreeMap, we know no
+            // SAFETY: Since we get a reference to the `Tree`, we know no
             // mutation can happen to any of the nodes
             Some(root) => unsafe { Self::check_tree(root.root) },
             None => Ok(WellFormedTreeStats::default()),
