@@ -1,8 +1,8 @@
 mod raw_iterator;
 use raw_iterator::RawIterator;
 
-mod iterator;
-pub use iterator::*;
+mod iter;
+pub use iter::*;
 
 mod prefix;
 pub use prefix::*;
