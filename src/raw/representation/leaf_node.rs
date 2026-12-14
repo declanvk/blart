@@ -10,7 +10,7 @@ pub(crate) type OptionalLeafPtr<K, V, const PREFIX_LEN: usize> =
     Option<NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>>;
 
 /// Node that contains a single leaf value.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[repr(align(8))]
 pub struct LeafNode<K, V, const PREFIX_LEN: usize> {
     /// The leaf value.

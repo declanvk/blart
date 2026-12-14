@@ -1,5 +1,6 @@
 use alloc::{boxed::Box, vec::Vec};
 use core::{
+    alloc::Allocator,
     cmp::Ordering,
     error::Error,
     fmt,
@@ -8,7 +9,7 @@ use core::{
 use std::collections::{HashMap, hash_map::Entry};
 
 use crate::{
-    AsBytes,
+    AsBytes, Tree,
     raw::{
         InnerNode, LeafNode, NodePtr, OpaqueNodePtr, OptionalLeafPtr,
         visitor::{InnerNodeType, Visitable, Visitor},
@@ -352,6 +353,22 @@ impl<K, V, const PREFIX_LEN: usize> WellFormedTreeChecker<K, V, PREFIX_LEN>
 where
     K: AsBytes,
 {
+    /// Traverse the given tree and check that it is well-formed. Returns the
+    /// number of nodes in the tree.
+    ///
+    /// # Errors
+    ///  - Returns an error if the given tree is not well-formed.
+    pub fn check<A: Allocator>(
+        tree: &Tree<K, V, PREFIX_LEN, A>,
+    ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
+        match &tree.state {
+            // SAFETY: Since we get a reference to the TreeMap, we know no
+            // mutation can happen to any of the nodes
+            Some(root) => unsafe { Self::check_tree(root.root) },
+            None => Ok(WellFormedTreeStats::default()),
+        }
+    }
+
     /// Traverse the given tree and check that its structure is well-formed.
     /// Returns the number of nodes in the tree.
     ///
@@ -361,7 +378,6 @@ where
     ///
     /// # Errors
     ///  - Returns an error if the structure of the given tree is not well-formed.
-    #[cfg(test)]
     pub(crate) unsafe fn check_tree(
         tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {

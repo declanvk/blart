@@ -483,6 +483,36 @@ impl<K, V, const PREFIX_LEN: usize> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LE
 
         leaf.key_ref()
     }
+
+    /// Returns a shared reference to the key and value of the pointed to [`LeafNode`].
+    ///
+    /// # Safety
+    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime 'a is arbitrarily
+    ///    chosen and does not necessarily reflect the actual lifetime of the data. In particular,
+    ///    for the duration of this lifetime, the memory the pointer points to must not get mutated
+    ///    (except inside `UnsafeCell`).
+    pub unsafe fn as_key_value_ref<'a>(self) -> (&'a K, &'a V) {
+        // SAFETY: Safety requirements are covered by the containing function.
+        let leaf = unsafe { self.as_ref() };
+
+        (leaf.key_ref(), leaf.value_ref())
+    }
+
+    /// Returns a unique mutable reference to the key and value of the
+    /// pointed to [`LeafNode`].
+    ///
+    /// # Safety
+    ///  - You must enforce Rust’s aliasing rules, since the returned lifetime 'a is arbitrarily
+    ///    chosen and does not necessarily reflect the actual lifetime of the node. In particular,
+    ///    for the duration of this lifetime, the node the pointer points to must not get accessed
+    ///    (read or written) through any other pointer.
+    pub unsafe fn as_key_ref_value_mut<'a>(self) -> (&'a K, &'a mut V) {
+        // SAFETY: Safety requirements are covered by the containing function.
+        let leaf = unsafe { self.as_mut() };
+
+        let (key, value) = leaf.entry_mut();
+        (key, value)
+    }
 }
 
 impl<const PREFIX_LEN: usize, N> Clone for NodePtr<PREFIX_LEN, N> {
