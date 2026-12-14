@@ -72,7 +72,7 @@ impl<K: UnwindSafe, V: UnwindSafe, const PREFIX_LEN: usize> UnwindSafe
 
 impl<K, V> TreeMap<K, V> {
     /// Create a new, empty [`TreeMap`] with the default number of prefix
-    /// bytes (16).
+    /// bytes (10).
     ///
     /// This function will not pre-allocate anything.
     ///
@@ -92,7 +92,7 @@ impl<K, V> TreeMap<K, V> {
 
 impl<K, V, A: Allocator> TreeMap<K, V, DEFAULT_PREFIX_LEN, A> {
     /// Create a new, empty [`TreeMap`] with the default number of prefix bytes
-    /// (16), which will allocate tree nodes using the given allocator.
+    /// (10), which will allocate tree nodes using the given allocator.
     ///
     /// This function will not pre-allocate anything.
     ///
@@ -177,6 +177,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
 
     /// Clear the map, removing all elements.
     ///
+    /// If dropping a key or value panics, the map will be left empty and any elements which were
+    /// not dropped yet will be leaked.
+    ///
     /// # Examples
     ///
     /// ```rust
@@ -192,7 +195,12 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
     /// assert!(map.get([1, 2, 3].as_ref()).is_none());
     /// ```
     pub fn clear(&mut self) {
-        if let Some(state) = &mut self.state {
+        // Remove the state before deallocating anything. If dropping a key or value panics, then
+        // the remaining nodes are leaked, instead of leaving a root that points to deallocated
+        // nodes.
+        if let Some(state) = self.state.take() {
+            self.num_entries = 0;
+
             // SAFETY:
             //  - Since we have a mutable reference to the map, we know that there are no other
             //    mutable references to any node in the tree, meaning we can deallocate all of them.
@@ -200,9 +208,6 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             unsafe {
                 deallocate_tree(state.root, &self.alloc);
             }
-
-            self.num_entries = 0;
-            self.state = None;
         }
     }
 
@@ -745,12 +750,27 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
             },
         };
 
+        // Overwriting a subtree drops its keys and values before the rest of the tree is updated.
+        // Remove the state first, so that if one of those drops panics then the remaining nodes are
+        // leaked, instead of leaving pointers to deallocated nodes in the tree.
+        let detached_state = match &insert_point {
+            PrefixInsertPoint::InsertPoint(_) => None,
+            PrefixInsertPoint::OverwritePoint(_) => {
+                Some((self.state.take(), mem::take(&mut self.num_entries)))
+            },
+        };
+
         // SAFETY:
         //  - This call is safe because we have a mutable reference on the tree, so no other
         //    operation can be concurrent with this one.
         //  - The same allocator is used for all inserts and deletes
         let insert_result =
             unsafe { insert_point.apply(key, LinkedLeafValue::new(value), &self.alloc) };
+
+        if let Some((state, num_entries)) = detached_state {
+            self.state = state;
+            self.num_entries = num_entries;
+        }
 
         // SAFETY: We have a mutable reference to the tree, and `insert_result` was just returned
         // by an insert on this tree. The neighbours were found for the overwritten node, right
@@ -982,6 +1002,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
     /// of some keys in the tree, or the other way around, all these key
     /// value pairs are removed and this key value pair is inserted in their
     /// place.
+    ///
+    /// If dropping one of the removed keys or values panics, the map may be left empty and any
+    /// elements which were not dropped yet will be leaked.
     ///
     /// See also: [`Self::prefix_get`] and friends.
     ///
@@ -3161,6 +3184,90 @@ mod tests {
         // With no prefix capacity, inner node prefixes are read from a leaf key, so the panic
         // happens while searching
         check::<0>();
+    }
+
+    /// A value that panics when it is dropped, if `panic_on_drop` is set.
+    #[derive(Debug)]
+    struct PanicOnDrop {
+        panic_on_drop: bool,
+        // Heap allocated so that Miri notices if this is dropped twice
+        _data: Box<u8>,
+    }
+
+    impl PanicOnDrop {
+        fn new(panic_on_drop: bool) -> Self {
+            Self {
+                panic_on_drop,
+                _data: Box::new(0),
+            }
+        }
+    }
+
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            assert!(!self.panic_on_drop, "boom: PanicOnDrop dropped");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "leaks the nodes which were not deallocated before the panic"
+    )]
+    fn tree_map_clear_panicking_drop_leaves_map_empty() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut map = TreeMap::<[u8; 2], PanicOnDrop>::new();
+        for idx in 0..3 {
+            map.try_insert([1, idx], PanicOnDrop::new(idx == 1))
+                .unwrap();
+        }
+
+        let result = catch_unwind(AssertUnwindSafe(|| map.clear()));
+
+        assert!(result.is_err(), "clear should have panicked");
+        assert!(map.is_empty());
+        assert_eq!(map.len(), 0);
+
+        // The map is still usable
+        assert!(
+            map.try_insert([1, 1], PanicOnDrop::new(false))
+                .unwrap()
+                .is_none()
+        );
+        let _ = WellFormedMapChecker::check(&map).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "leaks the nodes which were not deallocated before the panic"
+    )]
+    fn tree_map_prefix_insert_panicking_drop_leaves_map_empty() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        // Overwrite a subtree below the root, then the root itself
+        for overwrite_key in [[1].as_slice(), &[]] {
+            let mut map = TreeMap::<Box<[u8]>, PanicOnDrop>::new();
+            for idx in 0..3 {
+                map.try_insert(Box::new([1, idx]), PanicOnDrop::new(idx == 1))
+                    .unwrap();
+            }
+            map.try_insert(Box::new([2, 0]), PanicOnDrop::new(false))
+                .unwrap();
+
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                map.prefix_insert(overwrite_key.into(), PanicOnDrop::new(false));
+            }));
+
+            assert!(result.is_err(), "prefix_insert should have panicked");
+            assert!(map.is_empty());
+            assert_eq!(map.len(), 0);
+
+            // The map is still usable
+            map.prefix_insert(Box::new([1]), PanicOnDrop::new(false));
+            let _ = WellFormedMapChecker::check(&map).unwrap();
+        }
     }
 
     #[test]

@@ -47,6 +47,11 @@ pub unsafe fn deallocate_tree_non_leaves<K, V, const PREFIX_LEN: usize, A: Alloc
 /// This will also deallocate the leaf nodes with their value type data.
 /// This function returns the amount of leaf nodes deallocated.
 ///
+///
+/// If the `Drop` implementation of either `K` or `V` panics while deallocating the tree, then all
+/// the inner and leaf nodes which have not yet been deallocated will be left. In that scenario, the
+/// tree rooted by `root` must never be accessed ever again, else there could be a use-after-free.
+///
 /// # Safety
 ///  - This function must only be called once for this root node and all descendants, otherwise a
 ///    double-free could result.
@@ -57,10 +62,6 @@ pub unsafe fn deallocate_tree<K, V, const PREFIX_LEN: usize, A: Allocator>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     alloc: &A,
 ) -> usize {
-    fn accept_all<K, V, const PREFIX_LEN: usize>(_: &OpaqueNodePtr<K, V, PREFIX_LEN>) -> bool {
-        true
-    }
-
     let mut count = 0;
     let mut stack = Vec::new();
 
@@ -70,7 +71,7 @@ pub unsafe fn deallocate_tree<K, V, const PREFIX_LEN: usize, A: Allocator>(
         match_concrete_node_ptr!(match (next_node_ptr.to_node_ptr()) {
             InnerNode(inner_ptr) => unsafe {
                 // SAFETY: Covered by function safety doc
-                deallocate_inner_node(&mut stack, inner_ptr, accept_all, alloc)
+                deallocate_inner_node(&mut stack, inner_ptr, |_| true, alloc)
             },
             LeafNode(inner) => {
                 // SAFETY: The single call per node requirement is enforced by the safety

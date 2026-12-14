@@ -24,7 +24,7 @@ pub struct TreeSet<K, const PREFIX_LEN: usize = DEFAULT_PREFIX_LEN, A: Allocator
 }
 
 impl<K> TreeSet<K> {
-    /// Creates a new, empty [`TreeSet`] with the default prefix length (16).
+    /// Creates a new, empty [`TreeSet`] with the default prefix length (10).
     ///
     /// This function will not pre-allocate anything.
     ///
@@ -42,7 +42,7 @@ impl<K> TreeSet<K> {
 }
 
 impl<K, A: Allocator> TreeSet<K, DEFAULT_PREFIX_LEN, A> {
-    /// Creates a new, empty [`TreeSet`] with the default prefix length (16),
+    /// Creates a new, empty [`TreeSet`] with the default prefix length (10),
     /// using the given allocator.
     ///
     /// This function will not pre-allocate anything.

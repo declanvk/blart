@@ -698,6 +698,8 @@ impl<K, V, const PREFIX_LEN: usize> PrefixInsertPoint<K, V, PREFIX_LEN> {
     ///    trie.
     ///  - The given allocator must be the same one that was used to allocate the nodes of this
     ///    trie.
+    ///  - If this function panics while dropping a removed key or value, then the trie must not be
+    ///    used again, since it still contains pointers to the deallocated nodes.
     pub unsafe fn apply<'a, A>(
         self,
         key: K,
@@ -755,6 +757,8 @@ impl<K, V, const PREFIX_LEN: usize> OverwritePoint<K, V, PREFIX_LEN> {
     ///    trie.
     ///  - The given allocator must be the same one that was used to allocate the nodes of this
     ///    trie.
+    ///  - If this function panics while dropping a removed key or value, then the trie must not be
+    ///    used again, since it still contains pointers to the deallocated nodes.
     pub unsafe fn apply<'a, A>(
         self,
         key: K,

@@ -1,11 +1,15 @@
 //! Module containing implementations of the `Tree` and associated types/fns.
 //!
-//! A `Tree` is similar to a `TreeMap`, but reduced in functionality. One important difference is
-//! the lack of iteration support, which lets us drop the need for a linked-list connecting all
-//! leaves. The leaf linked-list makes iteration easy, but costs two pointers per leaf node (16
-//! bytes overhead per entry on a 64-bit platform). Also, there is some small additional cost
-//! associated with fixing up the linked list on tree mutations, that the `Tree` type doesn't have
-//! to pay.
+//! A [`Tree`] is similar to a [`TreeMap`][crate::TreeMap], but reduced in functionality. One
+//! important difference is the lack of iteration support, which lets us drop the need for a
+//! linked-list connecting all leaves. The leaf linked-list makes iteration easy, but costs two
+//! pointers per leaf node (16 bytes overhead per entry on a 64-bit platform). Also, there is some
+//! small additional cost associated with fixing up the linked list on tree mutations, that the
+//! `Tree` type doesn't have to pay.
+//!
+//! Connected to iteration, `Tree` also doesn't support any comparison traits (`PartialEq`, `Eq`,
+//! `PartialOrd`, `Ord`) or `Hash`, since those are implemented via iteration. It also doesn't track
+//! the number of entries in the tree, just as another minor cost savings.
 
 use alloc::{alloc::Global, vec::Vec};
 use core::{alloc::Allocator, borrow::Borrow, fmt::Debug, ops::Index, panic::UnwindSafe};
@@ -49,7 +53,7 @@ impl<K: UnwindSafe, V: UnwindSafe, const PREFIX_LEN: usize> UnwindSafe
 
 impl<K, V> Tree<K, V> {
     /// Create a new, empty [`Tree`] with the default number of prefix
-    /// bytes (16).
+    /// bytes (10).
     ///
     /// This function will not pre-allocate anything.
     ///
@@ -68,7 +72,7 @@ impl<K, V> Tree<K, V> {
 
 impl<K, V, A: Allocator> Tree<K, V, DEFAULT_PREFIX_LEN, A> {
     /// Create a new, empty [`Tree`] with the default number of prefix bytes
-    /// (16), which will allocate tree nodes using the given allocator.
+    /// (10), which will allocate tree nodes using the given allocator.
     ///
     /// This function will not pre-allocate anything.
     ///
@@ -148,6 +152,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
 
     /// Clear the tree, removing all elements.
     ///
+    /// If dropping a key or value panics, the tree will be left empty and any elements which were
+    /// not dropped yet will be leaked.
+    ///
     /// # Examples
     ///
     /// ```rust
@@ -163,7 +170,10 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
     /// assert!(tree.get([1, 2, 3].as_ref()).is_none());
     /// ```
     pub fn clear(&mut self) {
-        if let Some(state) = &mut self.state {
+        // Remove the state before deallocating anything. If dropping a key or value panics, then
+        // the remaining nodes are leaked, instead of leaving a root that points to deallocated
+        // nodes.
+        if let Some(state) = self.state.take() {
             // SAFETY:
             //  - Since we have a mutable reference to the tree, we know that there are no other
             //    mutable references to any node in the tree, meaning we can deallocate all of them.
@@ -171,8 +181,6 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
             unsafe {
                 deallocate_tree(state.root, &self.alloc);
             }
-
-            self.state = None;
         }
     }
 
@@ -519,8 +527,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
             // other accesses to any node in the tree.
             let delete_point = unsafe { find_minimum_to_delete(state.root) };
 
-            // SAFETY: There are no outstanding pointers (besides leaf min/max which are
-            // already fixed by `apply_delete_pointer`).
+            // SAFETY: We're not holding any pointers into the tree that we intend to use
             let delete_result = unsafe { self.apply_delete_point(delete_point) };
             let (key, value) = delete_result.deleted_leaf.into_entry();
             Some((key, value))
@@ -586,8 +593,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
             // object. Meaning that our access to the root node is unique and there are no
             // other accesses to any node in the tree.
             let delete_point = unsafe { find_maximum_to_delete(state.root) };
-            // SAFETY: There are no outstanding pointers (besides leaf min/max which are
-            // already fixed by `apply_delete_pointer`).
+            // SAFETY: We're not holding any pointers into the tree that we intend to use
             let delete_result = unsafe { self.apply_delete_point(delete_point) };
             let (key, value) = delete_result.deleted_leaf.into_entry();
             Some((key, value))
@@ -597,7 +603,6 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
     }
 
     fn init_tree(&mut self, key: K, value: V) -> NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>> {
-        // Since this is a singleton tree, the single leaf node has no siblings
         let leaf = NodePtr::allocate_node_ptr(LeafNode::new(key, value), &self.alloc);
         let state = NonEmptyTree {
             root: leaf.to_opaque(),
@@ -606,11 +611,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
         leaf
     }
 
-    /// Add the given insert point to the tree, fixing up the other tree
-    /// state afterwards.
-    ///
-    /// This function will update the min/max leaf pointers, the number of nodes
-    /// in the tree, and the tree root.
+    /// Add the given insert point to the tree, and update the tree root
+    /// afterwards.
     ///
     /// # Safety
     ///
@@ -635,7 +637,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
         let insert_result = unsafe { insert_point.apply(key, value, &self.alloc) };
 
         // SAFETY: We have a mutable reference to the tree, and `insert_result` was just returned
-        // by an insert on this tree. A plain insert point never replaces a subtree.
+        // by an insert on this tree.
         unsafe { self.apply_insert_result(insert_result) }
     }
 
@@ -648,6 +650,14 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
     where
         K: AsBytes,
     {
+        if let PrefixInsertPoint::OverwritePoint(_) = &insert_point {
+            // Overwriting a subtree drops its keys and values before the rest of the tree is
+            // updated. Remove the state first, so that if one of those drops panics then the
+            // remaining nodes are leaked, instead of leaving pointers to deallocated nodes in the
+            // tree. The call to `apply_insert_result` below adds the state back.
+            self.state = None;
+        }
+
         // SAFETY:
         //  - This call is safe because we have a mutable reference on the tree, so no other
         //    operation can be concurrent with this one.
@@ -655,8 +665,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
         let insert_result = unsafe { insert_point.apply(key, value, &self.alloc) };
 
         // SAFETY: We have a mutable reference to the tree, and `insert_result` was just returned
-        // by an insert on this tree. The neighbours were found for the overwritten node, right
-        // before the insert.
+        // by an insert on this tree.
         unsafe { self.apply_insert_result(insert_result) }
     }
 
@@ -685,11 +694,8 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
         insert_result
     }
 
-    /// Remove the given delete point from the tree, fixing up the other tree
-    /// state afterwards.
-    ///
-    /// This function will update the min/max leaf pointers, the number of nodes
-    /// in the tree, and the tree root.
+    /// Remove the given delete point from the tree, and update the tree root
+    /// afterwards.
     ///
     /// # Safety
     ///
@@ -828,6 +834,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
     /// value pairs are removed and this key value pair is inserted in their
     /// place.
     ///
+    /// If dropping one of the removed keys or values panics, the tree may be left empty and any
+    /// elements which were not dropped yet will be leaked.
+    ///
     /// See also: [`Self::prefix_get`] and friends.
     ///
     /// # Examples
@@ -896,8 +905,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> Tree<K, V, PREFIX_LEN, A> {
             // object. Meaning that our access to the root node is unique and there are no
             // other accesses to any node in the tree.
             let delete_point = unsafe { search_for_delete_point(state.root, key.as_bytes())? };
-            // SAFETY: There are no outstanding pointers (besides leaf min/max which are
-            // already fixed by `apply_delete_pointer`).
+            // SAFETY: We're not holding any pointers into the tree that we intend to use
             let delete_result = unsafe { self.apply_delete_point(delete_point) };
             let (key, value) = delete_result.deleted_leaf.into_entry();
             Some((key, value))
@@ -1038,8 +1046,6 @@ where
     fn clone(&self) -> Self {
         match &self.state {
             Some(state) => {
-                // Leaves are visited in ascending key order, so each new leaf goes at the end of
-                // the new linked list.
                 let clone_leaf = |leaf: &LeafNode<K, V, PREFIX_LEN>| {
                     NodePtr::allocate_node_ptr(leaf.clone(), &self.alloc)
                 };
@@ -1806,6 +1812,88 @@ mod tests {
         // With no prefix capacity, inner node prefixes are read from a leaf key, so the panic
         // happens while searching
         check::<0>();
+    }
+
+    /// A value that panics when it is dropped, if `panic_on_drop` is set.
+    #[derive(Debug)]
+    struct PanicOnDrop {
+        panic_on_drop: bool,
+        // Heap allocated so that Miri notices if this is dropped twice
+        _data: Box<u8>,
+    }
+
+    impl PanicOnDrop {
+        fn new(panic_on_drop: bool) -> Self {
+            Self {
+                panic_on_drop,
+                _data: Box::new(0),
+            }
+        }
+    }
+
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            assert!(!self.panic_on_drop, "boom: PanicOnDrop dropped");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "leaks the nodes which were not deallocated before the panic"
+    )]
+    fn tree_clear_panicking_drop_leaves_tree_empty() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut tree = Tree::<[u8; 2], PanicOnDrop>::new();
+        for idx in 0..3 {
+            tree.try_insert([1, idx], PanicOnDrop::new(idx == 1))
+                .unwrap();
+        }
+
+        let result = catch_unwind(AssertUnwindSafe(|| tree.clear()));
+
+        assert!(result.is_err(), "clear should have panicked");
+        assert!(tree.is_empty());
+
+        // The tree is still usable
+        assert!(
+            tree.try_insert([1, 1], PanicOnDrop::new(false))
+                .unwrap()
+                .is_none()
+        );
+        let _ = WellFormedTreeChecker::check(&tree).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "leaks the nodes which were not deallocated before the panic"
+    )]
+    fn tree_prefix_insert_panicking_drop_leaves_tree_empty() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        // Overwrite a subtree below the root, then the root itself
+        for overwrite_key in [[1].as_slice(), &[]] {
+            let mut tree = Tree::<Box<[u8]>, PanicOnDrop>::new();
+            for idx in 0..3 {
+                tree.try_insert(Box::new([1, idx]), PanicOnDrop::new(idx == 1))
+                    .unwrap();
+            }
+            tree.try_insert(Box::new([2, 0]), PanicOnDrop::new(false))
+                .unwrap();
+
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                tree.prefix_insert(overwrite_key.into(), PanicOnDrop::new(false));
+            }));
+
+            assert!(result.is_err(), "prefix_insert should have panicked");
+            assert!(tree.is_empty());
+
+            // The tree is still usable
+            tree.prefix_insert(Box::new([1]), PanicOnDrop::new(false));
+            let _ = WellFormedTreeChecker::check(&tree).unwrap();
+        }
     }
 
     #[test]

@@ -43,8 +43,7 @@ struct DotVisitor<'a, O, K, T> {
 /// # Safety
 ///  - For the duration of this function, the given node and all its children nodes must not get
 ///    mutated.
-// TODO: Add a public entry point once there is a public type that owns a tree
-// without linked leaves.
+// TODO: Add a public entry point for printing a `Tree`.
 pub(crate) unsafe fn print_tree<O: Write, K, T, const PREFIX_LEN: usize>(
     output: O,
     tree: OpaqueNodePtr<K, T, PREFIX_LEN>,
