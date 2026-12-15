@@ -1,4 +1,4 @@
-//! Fuzz the `TreeMap` API with keys whose [`AsBytes`] implementation is adversarial.
+//! Fuzz the `TreeMap` and `Tree` APIs with keys whose [`AsBytes`] implementation is adversarial.
 //!
 //! See the "Determinism" section of the `AsBytes` docs. An implementation of
 //! `AsBytes` that does not obey the restrictions of "Determinism" is considered
@@ -25,9 +25,9 @@ use std::{
 };
 
 use blart::{
-    AsBytes, TreeMap,
+    AsBytes, Tree, TreeMap,
     map::{Entry, OccupiedEntry, PrefixEntry},
-    visitor::WellFormedMapChecker,
+    visitor::{WellFormedMapChecker, WellFormedTreeChecker},
 };
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
 
@@ -101,9 +101,10 @@ impl Hash for AdversarialKey {
     }
 }
 
-type Tree = TreeMap<AdversarialKey, u32>;
+type Map = TreeMap<AdversarialKey, u32>;
+type PlainTree = Tree<AdversarialKey, u32>;
 
-fn apply(tree: &mut Tree, other: &mut Tree, next_value: &mut u32, action: Action<AdversarialKey>) {
+fn apply(tree: &mut Map, other: &mut Map, next_value: &mut u32, action: Action<AdversarialKey>) {
     let mut value = || {
         *next_value = next_value.wrapping_add(1);
         *next_value
@@ -209,6 +210,83 @@ fn apply(tree: &mut Tree, other: &mut Tree, next_value: &mut u32, action: Action
     }
 }
 
+/// Apply `action` to a `Tree`.
+///
+/// For actions the `Tree` doesn't support its alright to do nothing, because we're not
+/// comparing state between the `TreeMap` and the `Tree`.
+fn apply_tree(
+    tree: &mut PlainTree,
+    other: &mut PlainTree,
+    next_value: &mut u32,
+    action: &Action<AdversarialKey>,
+) {
+    let mut value = || {
+        *next_value = next_value.wrapping_add(1);
+        *next_value
+    };
+
+    match action {
+        Action::Clear => tree.clear(),
+        Action::ContainsKey(key) => {
+            let _ = tree.contains_key(key);
+        },
+        Action::GetMinimum => {
+            let _ = tree.first_key_value();
+        },
+        Action::PopMinimum => {
+            let _ = tree.pop_first();
+        },
+        Action::GetMaximum => {
+            let _ = tree.last_key_value();
+        },
+        Action::PopMaximum => {
+            let _ = tree.pop_last();
+        },
+        Action::GetKey(key) => {
+            if let Some(value) = tree.get_mut(key) {
+                *value = value.wrapping_add(1);
+            }
+        },
+        Action::GetPrefixKey(key) => {
+            if let Some(value) = tree.prefix_get_mut(key) {
+                *value = value.wrapping_add(1);
+            }
+        },
+        Action::Remove(key) => {
+            let _ = tree.remove(key);
+        },
+        Action::TryInsert(key) => {
+            let _ = tree.try_insert(key.clone(), value());
+        },
+        Action::TryInsertMany(prefix, count) => {
+            let mut key = Vec::from(prefix.clone());
+            key.push(0);
+            for suffix in 0..=*count {
+                *key.last_mut().unwrap() = suffix;
+                let _ = tree.try_insert(AdversarialKey::stable(key.clone()), value());
+            }
+        },
+        Action::PrefixInsert(key) => {
+            tree.prefix_insert(key.clone(), value());
+        },
+        Action::Clone => *other = tree.clone(),
+        Action::SplitOff(key) => *other = tree.split_off(key),
+        Action::SwapTrees => mem::swap(tree, other),
+        Action::CheckLen
+        | Action::CheckIter
+        | Action::RemovePrefix(_)
+        | Action::Hash
+        | Action::Entry(..)
+        | Action::PrefixEntry(..)
+        | Action::Fuzzy(_)
+        | Action::Prefix(_)
+        | Action::IntoIter { .. }
+        | Action::Range(..)
+        | Action::ExtractIf(..)
+        | Action::Retain(_) => {},
+    }
+}
+
 fn apply_entry_action(action: EntryAction, entry: Entry<'_, AdversarialKey, u32>, value: u32) {
     match action {
         EntryAction::AndModify(action) => {
@@ -286,20 +364,33 @@ libfuzzer_sys::fuzz_target!(|actions: Vec<Action<AdversarialKey>>| {
     // any panic) with one that does nothing. Non-unwinding panics still abort.
     SILENCE_PANICS.call_once(|| panic::set_hook(Box::new(|_| {})));
 
-    let mut tree = Tree::new();
-    let mut other = Tree::new();
+    let mut map = Map::new();
+    let mut other_map = Map::new();
+    let mut tree = PlainTree::new();
+    let mut other_tree = PlainTree::new();
     let mut next_value = 0;
 
     for action in actions {
+        // The `Tree` gets its own copy of the keys, which start with the same `as_bytes` call
+        // count as the keys given to the `TreeMap`.
         let _ = panic::catch_unwind(AssertUnwindSafe(|| {
-            apply(&mut tree, &mut other, &mut next_value, action)
+            apply_tree(&mut tree, &mut other_tree, &mut next_value, &action)
+        }));
+        let _ = panic::catch_unwind(AssertUnwindSafe(|| {
+            apply(&mut map, &mut other_map, &mut next_value, action)
         }));
     }
 
     // Only check the structure, since a full check compares key bytes, which are allowed to be
     // inconsistent. The panic hook is silenced above, so print the error before aborting.
-    for tree in [&tree, &other] {
-        if let Err(err) = WellFormedMapChecker::check_without_ordering(tree) {
+    for map in [&map, &other_map] {
+        if let Err(err) = WellFormedMapChecker::check_without_ordering(map) {
+            eprintln!("map is not structurally well-formed: {err:?}");
+            std::process::abort();
+        }
+    }
+    for tree in [&tree, &other_tree] {
+        if let Err(err) = WellFormedTreeChecker::check_without_ordering(tree) {
             eprintln!("tree is not structurally well-formed: {err:?}");
             std::process::abort();
         }

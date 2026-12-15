@@ -1,6 +1,6 @@
 use std::{ffi::CString, time::Duration};
 
-use blart::TreeMap;
+use blart::{Tree, TreeMap};
 use criterion::{Criterion, criterion_group};
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 
@@ -22,16 +22,24 @@ fn bench(c: &mut Criterion) {
     let mut searches: Vec<_> = words.choose_multiple(&mut rng, 5_000).cloned().collect();
     searches.sort();
 
+    let plain_tree: Tree<_, _> = words.iter().map(|s| (s.clone(), 0usize)).collect();
     let tree: TreeMap<_, _> = words.into_iter().map(|s| (s, 0usize)).collect();
 
     let mut group = c.benchmark_group("dict");
     group.throughput(criterion::Throughput::Bytes(bytes as u64));
     group.warm_up_time(Duration::from_secs(10));
     group.measurement_time(Duration::from_secs(30));
-    group.bench_function("get", |b| {
+    group.bench_function("map/get", |b| {
         b.iter(|| {
             for search in &searches {
                 std::hint::black_box(tree.get(search));
+            }
+        });
+    });
+    group.bench_function("tree/get", |b| {
+        b.iter(|| {
+            for search in &searches {
+                std::hint::black_box(plain_tree.get(search));
             }
         });
     });

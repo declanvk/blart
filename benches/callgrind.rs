@@ -2,7 +2,7 @@
 
 use std::{ffi::CStr, hint::black_box, ops::RangeBounds};
 
-use blart::{AsBytes, NoPrefixesBytes, TreeMap};
+use blart::{AsBytes, NoPrefixesBytes, Tree, TreeMap};
 use gungraun::{
     Callgrind, EntryPoint, LibraryBenchmarkConfig, OutputFormat, client_requests::callgrind,
     library_benchmark, library_benchmark_group, main,
@@ -12,7 +12,7 @@ use rand::{SeedableRng, rngs::StdRng, seq::SliceRandom};
 use crate::common::{
     SAMPLE_SEED, dense_fixed_length_key_tree, dictionary_tree, dictionary_words, get_middle_key,
     prefix_queries, range_queries, sample_keys, sample_ranges, skewed_tree,
-    sparse_fixed_length_key_tree, url_tree, with_prefixes_tree,
+    sparse_fixed_length_key_tree, tree_from_map, url_tree, with_prefixes_tree,
 };
 
 #[macro_use]
@@ -54,6 +54,15 @@ fn remove_sample<K: AsBytes + Clone, V: Clone>(
         tree.remove(key).unwrap();
     }
     (tree, keys)
+}
+
+/// Like [`remove_sample`], but returns a [`Tree`] instead of a [`TreeMap`].
+fn tree_remove_sample<K: AsBytes + Clone, V: Clone>(
+    map: &TreeMap<K, V>,
+    num_keys: usize,
+) -> (Tree<K, V>, Vec<K>) {
+    let (map, keys) = remove_sample(map, num_keys);
+    (tree_from_map(&map), keys)
 }
 
 /// A random sample of `num_keys` keys of `tree`, cloned.
@@ -585,6 +594,207 @@ library_benchmark_group!(
     benchmarks = bench_retain, bench_append, bench_split_off, bench_extract_if
 );
 
+// TREE
+//
+// The same benchmarks as above for the operations that `Tree` supports, using
+// the same keys, so that the results can be compared with `TreeMap`.
+
+#[library_benchmark]
+#[bench::dictionary(tree_from_map(dictionary_tree()))]
+#[bench::dense_fixed_length(tree_from_map(dense_fixed_length_key_tree()))]
+#[bench::sparse_fixed_length(tree_from_map(sparse_fixed_length_key_tree()))]
+#[bench::skewed(tree_from_map(skewed_tree()))]
+#[bench::with_prefixes(tree_from_map(with_prefixes_tree()))]
+fn bench_tree_clone<K: AsBytes + Clone, V: Clone>(tree: Tree<K, V>) -> (Tree<K, V>, Tree<K, V>) {
+    let clone = measure!(tree.clone());
+    (tree, clone)
+}
+
+#[library_benchmark]
+#[bench::dictionary(
+    tree_from_map(dictionary_tree()),
+    sample_keys(dictionary_tree(), NUM_KEYS)
+)]
+#[bench::dense_fixed_length(
+    tree_from_map(dense_fixed_length_key_tree()),
+    sample_keys(dense_fixed_length_key_tree(), NUM_KEYS)
+)]
+#[bench::sparse_fixed_length(
+    tree_from_map(sparse_fixed_length_key_tree()),
+    sample_keys(sparse_fixed_length_key_tree(), NUM_KEYS)
+)]
+#[bench::skewed(tree_from_map(skewed_tree()), sample_keys(skewed_tree(), NUM_KEYS))]
+#[bench::with_prefixes(
+    tree_from_map(with_prefixes_tree()),
+    sample_keys(with_prefixes_tree(), NUM_KEYS)
+)]
+fn bench_tree_get_hit<K: AsBytes, V>(tree: Tree<K, V>, keys: Vec<&K>) -> Tree<K, V> {
+    measure!({
+        for key in &keys {
+            black_box(tree.get(*key).unwrap());
+        }
+    });
+    tree
+}
+
+#[library_benchmark]
+#[bench::dictionary(tree_remove_sample(dictionary_tree(), NUM_KEYS))]
+#[bench::dense_fixed_length(tree_remove_sample(dense_fixed_length_key_tree(), NUM_KEYS))]
+#[bench::sparse_fixed_length(tree_remove_sample(sparse_fixed_length_key_tree(), NUM_KEYS))]
+#[bench::skewed(tree_remove_sample(skewed_tree(), NUM_KEYS))]
+#[bench::with_prefixes(tree_remove_sample(with_prefixes_tree(), NUM_KEYS))]
+fn bench_tree_get_miss<K: AsBytes, V>((tree, keys): (Tree<K, V>, Vec<K>)) -> Tree<K, V> {
+    measure!({
+        for key in &keys {
+            assert!(black_box(tree.get(key)).is_none());
+        }
+    });
+    tree
+}
+
+#[library_benchmark]
+#[bench::dictionary(
+    tree_from_map(dictionary_tree()),
+    sample_keys(dictionary_tree(), NUM_KEYS)
+)]
+#[bench::dense_fixed_length(
+    tree_from_map(dense_fixed_length_key_tree()),
+    sample_keys(dense_fixed_length_key_tree(), NUM_KEYS)
+)]
+#[bench::sparse_fixed_length(
+    tree_from_map(sparse_fixed_length_key_tree()),
+    sample_keys(sparse_fixed_length_key_tree(), NUM_KEYS)
+)]
+#[bench::skewed(tree_from_map(skewed_tree()), sample_keys(skewed_tree(), NUM_KEYS))]
+#[bench::with_prefixes(
+    tree_from_map(with_prefixes_tree()),
+    sample_keys(with_prefixes_tree(), NUM_KEYS)
+)]
+fn bench_tree_remove<K: AsBytes, V>(mut tree: Tree<K, V>, keys: Vec<&K>) -> Tree<K, V> {
+    measure!({
+        for key in &keys {
+            black_box(tree.remove(*key).unwrap());
+        }
+    });
+    tree
+}
+
+// Insert keys that are not in the tree.
+#[library_benchmark]
+#[bench::dictionary(tree_remove_sample(dictionary_tree(), NUM_KEYS))]
+#[bench::dense_fixed_length(tree_remove_sample(dense_fixed_length_key_tree(), NUM_KEYS))]
+#[bench::sparse_fixed_length(tree_remove_sample(sparse_fixed_length_key_tree(), NUM_KEYS))]
+#[bench::skewed(tree_remove_sample(skewed_tree(), NUM_KEYS))]
+#[bench::with_prefixes(tree_remove_sample(with_prefixes_tree(), NUM_KEYS))]
+fn bench_tree_insert_new<K: AsBytes, V: Default>(
+    (mut tree, keys): (Tree<K, V>, Vec<K>),
+) -> Tree<K, V> {
+    measure!({
+        for key in keys {
+            assert!(black_box(tree.try_insert(key, V::default()).unwrap()).is_none());
+        }
+    });
+    tree
+}
+
+// Insert keys that are already in the tree, replacing the values.
+#[library_benchmark]
+#[bench::dictionary(
+    tree_from_map(dictionary_tree()),
+    owned_sample(dictionary_tree(), NUM_KEYS)
+)]
+#[bench::dense_fixed_length(
+    tree_from_map(dense_fixed_length_key_tree()),
+    owned_sample(dense_fixed_length_key_tree(), NUM_KEYS)
+)]
+#[bench::sparse_fixed_length(
+    tree_from_map(sparse_fixed_length_key_tree()),
+    owned_sample(sparse_fixed_length_key_tree(), NUM_KEYS)
+)]
+#[bench::skewed(tree_from_map(skewed_tree()), owned_sample(skewed_tree(), NUM_KEYS))]
+#[bench::with_prefixes(
+    tree_from_map(with_prefixes_tree()),
+    owned_sample(with_prefixes_tree(), NUM_KEYS)
+)]
+fn bench_tree_insert_existing<K: AsBytes, V: Default>(
+    mut tree: Tree<K, V>,
+    keys: Vec<K>,
+) -> Tree<K, V> {
+    measure!({
+        for key in keys {
+            assert!(black_box(tree.try_insert(key, V::default()).unwrap()).is_some());
+        }
+    });
+    tree
+}
+
+#[library_benchmark]
+#[bench::dictionary_sorted(bulk_insert_setup(dictionary_tree(), false))]
+#[bench::dictionary_shuffled(bulk_insert_setup(dictionary_tree(), true))]
+#[bench::dense_fixed_length_sorted(bulk_insert_setup(dense_fixed_length_key_tree(), false))]
+#[bench::dense_fixed_length_shuffled(bulk_insert_setup(dense_fixed_length_key_tree(), true))]
+#[bench::sparse_fixed_length_sorted(bulk_insert_setup(sparse_fixed_length_key_tree(), false))]
+#[bench::sparse_fixed_length_shuffled(bulk_insert_setup(sparse_fixed_length_key_tree(), true))]
+#[bench::skewed_sorted(bulk_insert_setup(skewed_tree(), false))]
+#[bench::skewed_shuffled(bulk_insert_setup(skewed_tree(), true))]
+#[bench::with_prefixes_sorted(bulk_insert_setup(with_prefixes_tree(), false))]
+#[bench::with_prefixes_shuffled(bulk_insert_setup(with_prefixes_tree(), true))]
+#[bench::urls_sorted(bulk_insert_setup(url_tree(), false))]
+#[bench::urls_shuffled(bulk_insert_setup(url_tree(), true))]
+fn bench_tree_from_iter<K: NoPrefixesBytes, V>(entries: Vec<(K, V)>) -> Tree<K, V> {
+    measure!(Tree::from_iter(entries))
+}
+
+#[library_benchmark]
+#[bench::dictionary(bulk_insert_setup(dictionary_tree(), true))]
+#[bench::urls(bulk_insert_setup(url_tree(), true))]
+fn bench_tree_prefix_insert<K: AsBytes, V>(keys: Vec<(K, V)>) -> Tree<K, V> {
+    let mut tree = Tree::new();
+    measure!({
+        for (key, value) in keys {
+            tree.prefix_insert(key, value);
+        }
+    });
+    tree
+}
+
+#[library_benchmark]
+#[bench::dictionary(tree_from_map(dictionary_tree()), split_points(dictionary_tree()))]
+#[bench::dense_fixed_length(
+    tree_from_map(dense_fixed_length_key_tree()),
+    split_points(dense_fixed_length_key_tree())
+)]
+#[bench::sparse_fixed_length(
+    tree_from_map(sparse_fixed_length_key_tree()),
+    split_points(sparse_fixed_length_key_tree())
+)]
+#[bench::skewed(tree_from_map(skewed_tree()), split_points(skewed_tree()))]
+#[bench::with_prefixes(
+    tree_from_map(with_prefixes_tree()),
+    split_points(with_prefixes_tree())
+)]
+fn bench_tree_split_off<K, V>(mut tree: Tree<K, V>, split_points: Vec<K>) -> Vec<Tree<K, V>>
+where
+    K: AsBytes + Clone,
+    V: Clone,
+{
+    let mut pieces = Vec::with_capacity(split_points.len() + 1);
+    measure!({
+        for key in &split_points {
+            pieces.push(tree.split_off(key));
+        }
+    });
+    pieces.push(tree);
+    pieces
+}
+
+library_benchmark_group!(
+    name = bench_tree_group;
+    benchmarks = bench_tree_clone, bench_tree_get_hit, bench_tree_get_miss, bench_tree_remove,
+        bench_tree_insert_new, bench_tree_insert_existing, bench_tree_from_iter,
+        bench_tree_prefix_insert, bench_tree_split_off
+);
+
 // END
 
 fn config() -> LibraryBenchmarkConfig {
@@ -617,5 +827,6 @@ main!(
     bench_remove_group,
     bench_insert_group,
     bench_iterator_group,
-    bench_modifying_group
+    bench_modifying_group,
+    bench_tree_group
 );

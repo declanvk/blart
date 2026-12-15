@@ -359,10 +359,36 @@ where
     pub fn check<A: Allocator>(
         tree: &Tree<K, V, PREFIX_LEN, A>,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
+        Self::check_inner(tree, true)
+    }
+
+    /// Traverse the given tree and check that it is well-formed, without calling
+    /// [`AsBytes::as_bytes`]. Returns the number of nodes in the tree.
+    ///
+    /// This checks #1 and #2 from the [`WellFormedTreeChecker`] docs, but it skips #3, which
+    /// requires calling `as_bytes`.
+    ///
+    /// The purpose of this version is to check trees whose key may have an implementation of
+    /// `AsBytes` which is adversarial (not deterministic, see the [`AsBytes`] docs).
+    ///
+    /// # Errors
+    ///  - Returns an error if the given tree is not structurally well-formed.
+    pub fn check_without_ordering<A: Allocator>(
+        tree: &Tree<K, V, PREFIX_LEN, A>,
+    ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
+        Self::check_inner(tree, false)
+    }
+
+    fn check_inner<A: Allocator>(
+        tree: &Tree<K, V, PREFIX_LEN, A>,
+        check_keys: bool,
+    ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {
         match &tree.state {
             // SAFETY: Since we get a reference to the `Tree`, we know no
             // mutation can happen to any of the nodes
-            Some(root) => unsafe { Self::check_tree(root.root) },
+            Some(root) => {
+                unsafe { Self::check_tree_inner(root.root, check_keys) }.map(|(stats, _)| stats)
+            },
             None => Ok(WellFormedTreeStats::default()),
         }
     }
@@ -376,6 +402,7 @@ where
     ///
     /// # Errors
     ///  - Returns an error if the structure of the given tree is not well-formed.
+    #[cfg(test)]
     pub(crate) unsafe fn check_tree(
         tree: OpaqueNodePtr<K, V, PREFIX_LEN>,
     ) -> Result<WellFormedTreeStats, MalformedTreeError<K, V, PREFIX_LEN>> {

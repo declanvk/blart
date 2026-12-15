@@ -36,3 +36,9 @@ name = "adversarial_as_bytes"
 path = "fuzz_targets/adversarial_as_bytes.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "tree_api"
+path = "fuzz_targets/tree_api.rs"
+test = false
+doc = false

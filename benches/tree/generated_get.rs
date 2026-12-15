@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use blart::{
-    TreeMap,
+    Tree, TreeMap,
     testing::{
         PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix, generate_keys_skewed,
     },
@@ -13,13 +13,14 @@ fn run_benchmarks<M: Measurement>(
     group: &mut BenchmarkGroup<M>,
     key_vec: &[Box<[u8]>],
     map: &TreeMap<Box<[u8]>, usize>,
+    tree: &Tree<Box<[u8]>, usize>,
 ) {
     // Look up every key, in a random order, so the result does not depend on
     // the path to one particular key.
     let mut search_keys: Vec<&[u8]> = key_vec.iter().map(AsRef::as_ref).collect();
     search_keys.shuffle(&mut StdRng::seed_from_u64(69420));
     group.throughput(Throughput::Elements(search_keys.len() as u64));
-    group.bench_function("search/all_keys", |b| {
+    group.bench_function("map/search/all_keys", |b| {
         b.iter(|| {
             for key in &search_keys {
                 std::hint::black_box(map.get(*key).unwrap());
@@ -27,8 +28,26 @@ fn run_benchmarks<M: Measurement>(
         })
     });
     group.throughput(Throughput::Elements(1));
-    group.bench_function("minimum", |b| b.iter(|| map.first_key_value().unwrap()));
-    group.bench_function("maximum", |b| b.iter(|| map.last_key_value().unwrap()));
+    group.bench_function("map/minimum", |b| b.iter(|| map.first_key_value().unwrap()));
+    group.bench_function("map/maximum", |b| b.iter(|| map.last_key_value().unwrap()));
+
+    // `Tree` has no pointers to the minimum and maximum leaves, so it has to
+    // search for them
+    group.throughput(Throughput::Elements(search_keys.len() as u64));
+    group.bench_function("tree/search/all_keys", |b| {
+        b.iter(|| {
+            for key in &search_keys {
+                std::hint::black_box(tree.get(*key).unwrap());
+            }
+        })
+    });
+    group.throughput(Throughput::Elements(1));
+    group.bench_function("tree/minimum", |b| {
+        b.iter(|| tree.first_key_value().unwrap())
+    });
+    group.bench_function("tree/maximum", |b| {
+        b.iter(|| tree.last_key_value().unwrap())
+    });
 
     // TODO(#3): Add more benchmarks for:
     //   - insert new keys into:
@@ -44,9 +63,11 @@ fn setup_tree_run_benches_cleanup(
 ) {
     let keys: Vec<_> = keys.collect();
 
-    let mut tree = TreeMap::new();
+    let mut map = TreeMap::new();
+    let mut tree = Tree::new();
 
     for (idx, key) in keys.iter().enumerate() {
+        let _ = map.try_insert(key.clone(), idx).unwrap();
         let _ = tree.try_insert(key.clone(), idx).unwrap();
     }
 
@@ -54,7 +75,7 @@ fn setup_tree_run_benches_cleanup(
         let mut group = c.benchmark_group(group_name);
         group.warm_up_time(Duration::from_secs(5));
         group.measurement_time(Duration::from_secs(15));
-        run_benchmarks(&mut group, keys.as_ref(), &tree);
+        run_benchmarks(&mut group, keys.as_ref(), &map, &tree);
     }
 }
 

@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use blart::TreeMap;
+use blart::{Tree, TreeMap};
 use criterion::{BatchSize, Criterion, criterion_group};
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 
@@ -11,15 +11,29 @@ fn bench_keys(c: &mut Criterion, group_name: &str, keys: Vec<u64>, rng: &mut Std
     let searches: Vec<u64> = keys.choose_multiple(rng, NUM_SEARCHES).copied().collect();
 
     let art: TreeMap<u64, u64> = keys.iter().map(|k| (*k, *k)).collect();
+    let plain_tree: Tree<u64, u64> = keys.iter().map(|k| (*k, *k)).collect();
     let btree: BTreeMap<u64, u64> = keys.iter().map(|k| (*k, *k)).collect();
 
     let mut group = c.benchmark_group(group_name);
 
-    group.bench_function("blart/insert", |b| {
+    group.bench_function("map/insert", |b| {
         b.iter_batched(
             || keys.clone(),
             |keys| {
                 let mut tree = TreeMap::new();
+                for k in keys {
+                    tree.insert(k, k);
+                }
+                tree
+            },
+            BatchSize::SmallInput,
+        )
+    });
+    group.bench_function("tree/insert", |b| {
+        b.iter_batched(
+            || keys.clone(),
+            |keys| {
+                let mut tree = Tree::new();
                 for k in keys {
                     tree.insert(k, k);
                 }
@@ -42,10 +56,17 @@ fn bench_keys(c: &mut Criterion, group_name: &str, keys: Vec<u64>, rng: &mut Std
         )
     });
 
-    group.bench_function("blart/get", |b| {
+    group.bench_function("map/get", |b| {
         b.iter(|| {
             for k in &searches {
                 std::hint::black_box(art.get(k));
+            }
+        })
+    });
+    group.bench_function("tree/get", |b| {
+        b.iter(|| {
+            for k in &searches {
+                std::hint::black_box(plain_tree.get(k));
             }
         })
     });
@@ -57,9 +78,21 @@ fn bench_keys(c: &mut Criterion, group_name: &str, keys: Vec<u64>, rng: &mut Std
         })
     });
 
-    group.bench_function("blart/remove", |b| {
+    group.bench_function("map/remove", |b| {
         b.iter_batched(
             || art.clone(),
+            |mut tree| {
+                for k in &searches {
+                    std::hint::black_box(tree.remove(k));
+                }
+                tree
+            },
+            BatchSize::LargeInput,
+        )
+    });
+    group.bench_function("tree/remove", |b| {
+        b.iter_batched(
+            || plain_tree.clone(),
             |mut tree| {
                 for k in &searches {
                     std::hint::black_box(tree.remove(k));
