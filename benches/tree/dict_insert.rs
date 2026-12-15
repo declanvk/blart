@@ -1,6 +1,6 @@
 use std::ffi::CString;
 
-use blart::TreeMap;
+use blart::{Tree, TreeMap};
 use criterion::{Criterion, criterion_group};
 use rand::{
     SeedableRng,
@@ -8,12 +8,46 @@ use rand::{
     seq::{IndexedRandom, SliceRandom},
 };
 
-fn insert(words: Vec<CString>) -> TreeMap<CString, usize> {
+fn insert_map(words: Vec<CString>) -> TreeMap<CString, usize> {
     let mut art = TreeMap::new();
     for (idx, word) in words.into_iter().enumerate() {
         art.insert(word, idx);
     }
     art
+}
+
+fn insert_tree(words: Vec<CString>) -> Tree<CString, usize> {
+    let mut art = Tree::new();
+    for (idx, word) in words.into_iter().enumerate() {
+        art.insert(word, idx);
+    }
+    art
+}
+
+/// Benchmark inserting `words` in ascending, descending, and random order, into
+/// both a `TreeMap` and a `Tree`.
+fn bench_orders<M: criterion::measurement::Measurement>(
+    group: &mut criterion::BenchmarkGroup<'_, M>,
+    orders: [(&str, &Vec<CString>); 3],
+) {
+    for (order, words) in orders {
+        group.bench_function(format!("map/insert/{order}"), |b| {
+            b.iter_batched(
+                || words.clone(),
+                insert_map,
+                criterion::BatchSize::SmallInput,
+            )
+        });
+    }
+    for (order, words) in orders {
+        group.bench_function(format!("tree/insert/{order}"), |b| {
+            b.iter_batched(
+                || words.clone(),
+                insert_tree,
+                criterion::BatchSize::SmallInput,
+            )
+        });
+    }
 }
 
 fn bench(c: &mut Criterion) {
@@ -51,48 +85,22 @@ fn bench(c: &mut Criterion) {
     {
         let mut group = c.benchmark_group("dict/words/full");
         group.throughput(criterion::Throughput::Bytes(bytes as u64));
-        group.bench_function("insert/asc", |b| {
-            b.iter_batched(|| words.clone(), insert, criterion::BatchSize::SmallInput)
-        });
-        group.bench_function("insert/desc", |b| {
-            b.iter_batched(
-                || rev_words.clone(),
-                insert,
-                criterion::BatchSize::SmallInput,
-            )
-        });
-        group.bench_function("insert/rand", |b| {
-            b.iter_batched(
-                || rand_words.clone(),
-                insert,
-                criterion::BatchSize::SmallInput,
-            )
-        });
+        bench_orders(
+            &mut group,
+            [("asc", &words), ("desc", &rev_words), ("rand", &rand_words)],
+        );
     }
     {
         let mut group = c.benchmark_group("dict/words/part");
         group.throughput(criterion::Throughput::Bytes(part_bytes as u64));
-        group.bench_function("insert/asc", |b| {
-            b.iter_batched(
-                || part_words.clone(),
-                insert,
-                criterion::BatchSize::SmallInput,
-            )
-        });
-        group.bench_function("insert/desc", |b| {
-            b.iter_batched(
-                || rev_part_words.clone(),
-                insert,
-                criterion::BatchSize::SmallInput,
-            )
-        });
-        group.bench_function("insert/rand", |b| {
-            b.iter_batched(
-                || rand_part_words.clone(),
-                insert,
-                criterion::BatchSize::SmallInput,
-            )
-        });
+        bench_orders(
+            &mut group,
+            [
+                ("asc", &part_words),
+                ("desc", &rev_part_words),
+                ("rand", &rand_part_words),
+            ],
+        );
     }
 }
 

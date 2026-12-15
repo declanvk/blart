@@ -1,5 +1,5 @@
 use blart::{
-    TreeMap,
+    Tree, TreeMap,
     testing::{
         PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix, generate_keys_skewed,
     },
@@ -11,11 +11,24 @@ fn gen_group(c: &mut Criterion, group: &str, keys: Vec<Box<[u8]>>) {
     group.warm_up_time(std::time::Duration::from_secs(5));
     group.measurement_time(std::time::Duration::from_secs(15));
     group.throughput(Throughput::Bytes(keys.iter().map(|k| k.len() as u64).sum()));
-    group.bench_function("insert", |b| {
+    group.bench_function("map/insert", |b| {
         b.iter_batched(
             || keys.clone(),
             |keys| {
                 let mut tree = TreeMap::new();
+                for (idx, key) in keys.into_iter().enumerate() {
+                    tree.try_insert(key, idx).unwrap();
+                }
+                tree
+            },
+            criterion::BatchSize::SmallInput,
+        )
+    });
+    group.bench_function("tree/insert", |b| {
+        b.iter_batched(
+            || keys.clone(),
+            |keys| {
+                let mut tree = Tree::new();
                 for (idx, key) in keys.into_iter().enumerate() {
                     tree.try_insert(key, idx).unwrap();
                 }

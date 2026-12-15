@@ -1,7 +1,7 @@
 use std::{ffi::CString, sync::OnceLock};
 
 use blart::{
-    AsBytes, TreeMap,
+    AsBytes, Tree, TreeMap,
     testing::{
         PrefixExpansion, generate_key_fixed_length, generate_key_with_prefix, generate_keys_skewed,
         swap,
@@ -52,6 +52,17 @@ pub fn get_middle_key<K: AsBytes + Clone, V, const PREFIX_LEN: usize>(
     }
 
     last_key.expect("tree is non-empty")
+}
+
+/// Build a [`Tree`] with the same entries as `map`, so that benchmarks of the
+/// two types run on the same data.
+#[allow(dead_code)]
+pub fn tree_from_map<K: AsBytes + Clone, V: Clone>(map: &TreeMap<K, V>) -> Tree<K, V> {
+    let mut tree = Tree::new();
+    for (key, value) in map {
+        tree.try_insert(key.clone(), value.clone()).unwrap();
+    }
+    tree
 }
 
 /// Seed for every random choice the benchmarks make, so that runs are

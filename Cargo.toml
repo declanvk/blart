@@ -77,3 +77,18 @@ harness = false
 name = "memory_usage_skewed"
 required-features = ["std"]
 harness = false
+
+[[test]]
+name = "memory_usage_tree_fixed_length_dense"
+required-features = ["std"]
+harness = false
+
+[[test]]
+name = "memory_usage_tree_large_prefixes"
+required-features = ["std"]
+harness = false
+
+[[test]]
+name = "memory_usage_tree_skewed"
+required-features = ["std"]
+harness = false

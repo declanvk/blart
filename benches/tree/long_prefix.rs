@@ -1,6 +1,6 @@
 use std::ffi::CString;
 
-use blart::TreeMap;
+use blart::{Tree, TreeMap};
 use criterion::{BatchSize, BenchmarkGroup, Criterion, criterion_group, measurement::Measurement};
 use rand::{SeedableRng, rngs::SmallRng, seq::IndexedRandom};
 
@@ -23,7 +23,7 @@ fn bench_keys<M: Measurement, const PREFIX_LEN: usize>(
         let _ = tree.try_insert(key.clone(), idx);
     }
 
-    group.bench_function("insert", |b| {
+    group.bench_function("map/insert", |b| {
         b.iter_batched(
             || keys.clone(),
             |keys| {
@@ -37,7 +37,7 @@ fn bench_keys<M: Measurement, const PREFIX_LEN: usize>(
         )
     });
 
-    group.bench_function("prefix_insert", |b| {
+    group.bench_function("map/prefix_insert", |b| {
         b.iter_batched(
             || keys.clone(),
             |keys| {
@@ -51,7 +51,7 @@ fn bench_keys<M: Measurement, const PREFIX_LEN: usize>(
         )
     });
 
-    group.bench_function("insert_existing", |b| {
+    group.bench_function("map/insert_existing", |b| {
         b.iter_batched(
             || (tree.clone(), searches.clone()),
             |(mut tree, searches)| {
@@ -64,8 +64,59 @@ fn bench_keys<M: Measurement, const PREFIX_LEN: usize>(
         )
     });
 
+    // `Tree` has no iteration, so `range_short` and `prefix_short` have no
+    // `tree/` version.
+    let plain_tree: Tree<CString, usize, PREFIX_LEN> = {
+        let mut plain_tree = Tree::with_prefix_len();
+        for (idx, key) in keys.iter().enumerate() {
+            let _ = plain_tree.try_insert(key.clone(), idx);
+        }
+        plain_tree
+    };
+
+    group.bench_function("tree/insert", |b| {
+        b.iter_batched(
+            || keys.clone(),
+            |keys| {
+                let mut tree = Tree::<CString, usize, PREFIX_LEN>::with_prefix_len();
+                for (idx, key) in keys.into_iter().enumerate() {
+                    let _ = tree.try_insert(key, idx);
+                }
+                tree
+            },
+            BatchSize::SmallInput,
+        )
+    });
+
+    group.bench_function("tree/prefix_insert", |b| {
+        b.iter_batched(
+            || keys.clone(),
+            |keys| {
+                let mut tree = Tree::<CString, usize, PREFIX_LEN>::with_prefix_len();
+                for (idx, key) in keys.into_iter().enumerate() {
+                    tree.prefix_insert(key, idx);
+                }
+                tree
+            },
+            BatchSize::SmallInput,
+        )
+    });
+
+    group.bench_function("tree/insert_existing", |b| {
+        b.iter_batched(
+            || (plain_tree.clone(), searches.clone()),
+            |(mut tree, searches)| {
+                for key in searches {
+                    let _ = std::hint::black_box(tree.try_insert(key, 0));
+                }
+                tree
+            },
+            BatchSize::LargeInput,
+        )
+    });
+
     let ranges = range_queries(&keys, NUM_SEARCHES);
-    group.bench_function("range_short", |b| {
+    group.bench_function("map/range_short", |b| {
         b.iter(|| {
             for key in &ranges {
                 for entry in tree.range::<CString, _>(key..).take(4) {
@@ -76,7 +127,7 @@ fn bench_keys<M: Measurement, const PREFIX_LEN: usize>(
     });
 
     let prefixes = prefix_queries(&keys, NUM_SEARCHES);
-    group.bench_function("prefix_short", |b| {
+    group.bench_function("map/prefix_short", |b| {
         b.iter(|| {
             for prefix in &prefixes {
                 for entry in tree.prefix(prefix).take(4) {
@@ -86,10 +137,18 @@ fn bench_keys<M: Measurement, const PREFIX_LEN: usize>(
         })
     });
 
-    group.bench_function("get", |b| {
+    group.bench_function("map/get", |b| {
         b.iter(|| {
             for key in &searches {
                 std::hint::black_box(tree.get(key));
+            }
+        })
+    });
+
+    group.bench_function("tree/get", |b| {
+        b.iter(|| {
+            for key in &searches {
+                std::hint::black_box(plain_tree.get(key));
             }
         })
     });
