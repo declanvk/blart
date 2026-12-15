@@ -341,6 +341,9 @@ impl<K: AsBytes, V, const PREFIX_LEN: usize> Error for MalformedTreeError<K, V, 
 pub struct WellFormedTreeChecker<K, V, const PREFIX_LEN: usize> {
     /// If `false`, skip every check that calls [`AsBytes::as_bytes`].
     check_keys: bool,
+    // TODO: At some point should convert all the collections here (and other types in the module)
+    // to have an explicit allocator type param, should be derived from the `Tree` or `TreeMap`
+    // we're checking.
     current_key_prefix: Vec<u8>,
     seen_nodes: HashMap<OpaqueNodePtr<K, V, PREFIX_LEN>, KeyPrefix>,
     /// The leaves of the tree, in key order.

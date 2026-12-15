@@ -1,5 +1,5 @@
 use alloc::{alloc::Global, boxed::Box, vec::Vec};
-use core::{alloc::Allocator, iter::FusedIterator, mem::MaybeUninit};
+use core::{alloc::Allocator, iter::FusedIterator, marker::PhantomData, mem::MaybeUninit};
 
 use crate::{
     AsBytes, TreeMap,
@@ -8,15 +8,15 @@ use crate::{
     raw::{InnerNode, LeafNode, OpaqueNodePtr, match_concrete_node_ptr},
 };
 
-pub(crate) struct StackArena {
-    data: Vec<MaybeUninit<usize>>,
+pub(crate) struct StackArena<A: Allocator> {
+    data: Vec<MaybeUninit<usize>, A>,
     n: usize,
 }
 
-impl StackArena {
-    pub fn new(n: usize) -> Self {
+impl<A: Allocator> StackArena<A> {
+    pub fn new(n: usize, alloc: A) -> Self {
         Self {
-            data: Vec::new(),
+            data: Vec::new_in(alloc),
             n,
         }
     }
@@ -167,13 +167,13 @@ unsafe fn swap(old_row: &mut &mut [usize], new_row: &mut &mut [MaybeUninit<usize
 }
 
 trait FuzzySearch<K: AsBytes, V, const PREFIX_LEN: usize> {
-    fn fuzzy_search(
+    fn fuzzy_search<A: Allocator>(
         &self,
-        arena: &mut StackArena,
+        arena: &mut StackArena<&A>,
         key: &[u8],
         old_row: &mut &mut [usize],
         new_row: &mut &mut [MaybeUninit<usize>],
-        nodes_to_search: &mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+        nodes_to_search: &mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>, &A>,
         max_edit_dist: usize,
     ) -> bool;
 
@@ -212,13 +212,13 @@ impl<K: AsBytes, V, const PREFIX_LEN: usize, N: InnerNode<PREFIX_LEN>> FuzzySear
 where
     Self: InnerNode<PREFIX_LEN, Key = K, Value = V>,
 {
-    fn fuzzy_search(
+    fn fuzzy_search<A: Allocator>(
         &self,
-        arena: &mut StackArena,
+        arena: &mut StackArena<&A>,
         key: &[u8],
         old_row: &mut &mut [usize],
         new_row: &mut &mut [MaybeUninit<usize>],
-        nodes_to_search: &mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+        nodes_to_search: &mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>, &A>,
         max_edit_dist: usize,
     ) -> bool {
         if !self.fuzzy_search_prefix(key, old_row, new_row, max_edit_dist) {
@@ -243,13 +243,13 @@ where
 impl<K: AsBytes, V, const PREFIX_LEN: usize> FuzzySearch<K, V, PREFIX_LEN>
     for LeafNode<K, V, PREFIX_LEN>
 {
-    fn fuzzy_search(
+    fn fuzzy_search<A: Allocator>(
         &self,
-        _arena: &mut StackArena,
+        _arena: &mut StackArena<&A>,
         key: &[u8],
         old_row: &mut &mut [usize],
         new_row: &mut &mut [MaybeUninit<usize>],
-        _nodes_to_search: &mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>>,
+        _nodes_to_search: &mut Vec<OpaqueNodePtr<K, V, PREFIX_LEN>, &A>,
         max_edit_dist: usize,
     ) -> bool {
         // The first value of `old_row` is the number of key bytes examined on the path to this leaf
@@ -287,22 +287,22 @@ macro_rules! gen_iter {
             const PREFIX_LEN: usize = DEFAULT_PREFIX_LEN,
             A: Allocator = Global,
         > {
-            nodes_to_search: Vec<LinkedOpaqueNodePtr<K, V, PREFIX_LEN>>,
-            old_row: Box<[MaybeUninit<usize>]>,
-            new_row: Box<[MaybeUninit<usize>]>,
-            arena: StackArena,
+            nodes_to_search: Vec<LinkedOpaqueNodePtr<K, V, PREFIX_LEN>, &'a A>,
+            old_row: Box<[MaybeUninit<usize>], &'a A>,
+            new_row: Box<[MaybeUninit<usize>], &'a A>,
+            arena: StackArena<&'a A>,
             max_edit_dist: usize,
             key: &'b [u8],
 
             size: usize,
-            _tree: $tree,
+            _tree: PhantomData<$tree>,
         }
 
         impl<'a, 'b, K: AsBytes, V, const PREFIX_LEN: usize, A: Allocator>
             $name<'a, 'b, K, V, PREFIX_LEN, A>
         {
             pub(crate) fn new(tree: $tree, key: &'b [u8], max_edit_dist: usize) -> Self {
-                let mut arena = StackArena::new(key.len() + 1);
+                let mut arena = StackArena::new(key.len() + 1, tree.allocator());
                 let n = arena.size();
                 let s = arena.push();
 
@@ -310,21 +310,33 @@ macro_rules! gen_iter {
                     s[i].write(i);
                 }
 
+                let nodes_to_search = {
+                    let mut v = Vec::with_capacity_in(1, tree.allocator());
+                    if let Some(root) = tree.state.as_ref().map(|state| state.root) {
+                        v.push(root)
+                    }
+                    v
+                };
+
+                let create_row = || {
+                    let mut v = Vec::with_capacity_in(arena.size(), tree.allocator());
+                    // SAFETY: I've set the vector length equal to the capacity, which I'm able to
+                    // safely do because the element type (`MaybeUninit<usize>`) can be
+                    // uninitialized.
+                    unsafe { v.set_len(v.capacity()) }
+                    v.into_boxed_slice()
+                };
+
                 Self {
-                    nodes_to_search: tree
-                        .state
-                        .as_ref()
-                        .map(|state| state.root)
-                        .into_iter()
-                        .collect(),
-                    old_row: Box::new_uninit_slice(arena.size()),
-                    new_row: Box::new_uninit_slice(arena.size()),
+                    nodes_to_search,
+                    old_row: create_row(),
+                    new_row: create_row(),
                     arena,
                     max_edit_dist,
                     key,
 
                     size: tree.num_entries,
-                    _tree: tree,
+                    _tree: PhantomData,
                 }
             }
         }

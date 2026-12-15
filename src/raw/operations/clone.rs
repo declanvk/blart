@@ -84,8 +84,8 @@ where
     ///
     /// This function can only be called while there are no other mutable
     /// references to the nodes of the cloned (in-progress) trie
-    unsafe fn update_parent<N, K, V, const PREFIX_LEN: usize>(
-        unfinished_nodes_stack: &mut Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>)>,
+    unsafe fn update_parent<N, K, V, const PREFIX_LEN: usize, A: Allocator>(
+        unfinished_nodes_stack: &mut Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>), A>,
         new_root_node: &mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
         key_byte: u8,
         new_node_ptr: NodePtr<PREFIX_LEN, N>,
@@ -134,8 +134,8 @@ where
     ///  - Additionally, there must not be any other mutable references to nodes in the
     ///    `unfinished_nodes_stack` stack.
     unsafe fn clone_inner_node<N, K, V, A, const PREFIX_LEN: usize>(
-        unfinished_nodes_stack: &mut Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>)>,
-        dfs_stack: &mut Vec<ChildEdge<K, V, PREFIX_LEN>>,
+        unfinished_nodes_stack: &mut Vec<(usize, ConcreteInnerNodePtr<K, V, PREFIX_LEN>), &A>,
+        dfs_stack: &mut Vec<ChildEdge<K, V, PREFIX_LEN>, &A>,
         new_root_node: &mut Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
         key_byte: u8,
         inner_ptr: NodePtr<PREFIX_LEN, N>,
@@ -184,9 +184,9 @@ where
     }
 
     // (expected number of children, Pointer to inner node)
-    let mut unfinished_nodes_stack = Vec::new();
+    let mut unfinished_nodes_stack = Vec::new_in(alloc);
     // (Key byte of this node, node pointer)
-    let mut dfs_stack = Vec::new();
+    let mut dfs_stack = Vec::new_in(alloc);
 
     // Guard deallocates partial root on unwinding
     let mut guard = PartialCloneGuard {
