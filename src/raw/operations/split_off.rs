@@ -62,7 +62,7 @@ pub unsafe fn split_off_unchecked<K: AsBytes, V, A: Allocator, const PREFIX_LEN:
     let collect_split = unsafe {
         // SAFETY: There is no concurrent mutation of the tree, covered by the safety requirements
         // of this function
-        collect_split_point_nodes(root, key_bytes)
+        collect_split_point_nodes(root, key_bytes, alloc)
     };
 
     // Find the leaves on either side of the split before making any further changes, since we can
@@ -222,10 +222,11 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for SplitOffResult<K, V, PREFIX_L
 /// # Safety
 ///  - This function cannot be called concurrently with any mutating operation on `root` or any
 ///    child node of `root`.
-unsafe fn collect_split_point_nodes<K: AsBytes, V, const PREFIX_LEN: usize>(
+unsafe fn collect_split_point_nodes<'l, K: AsBytes, V, const PREFIX_LEN: usize, A: Allocator>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
-) -> CollectSplitPointResult<K, V, PREFIX_LEN> {
+    alloc: &'l A,
+) -> CollectSplitPointResult<K, V, PREFIX_LEN, &'l A> {
     /// Match the prefix of an inner node and look up the child for the next key byte. Returns the
     /// child to continue the search with, or the terminal if the search stops at this node.
     ///
@@ -239,12 +240,16 @@ unsafe fn collect_split_point_nodes<K: AsBytes, V, const PREFIX_LEN: usize>(
     ///  - This function cannot be called concurrently with any mutating operation on the node at
     ///    `inner_node_ptr` or any of its descendants.
     ///  - `*current_depth` must be less than or equal to `key_bytes.len()`.
-    unsafe fn visit_inner_node<K, V, N, const PREFIX_LEN: usize>(
+    unsafe fn visit_inner_node<'l, K, V, N, const PREFIX_LEN: usize, A: Allocator>(
         inner_node_ptr: NodePtr<PREFIX_LEN, N>,
         key_bytes: &[u8],
-        path: &mut Vec<InnerNodePathElem<K, V, PREFIX_LEN>>,
+        path: &mut Vec<InnerNodePathElem<K, V, PREFIX_LEN, &'l A>, &'l A>,
         current_depth: &mut usize,
-    ) -> ControlFlow<CollectSplitPointTerminal<K, V, PREFIX_LEN>, OpaqueNodePtr<K, V, PREFIX_LEN>>
+        alloc: &'l A,
+    ) -> ControlFlow<
+        CollectSplitPointTerminal<K, V, PREFIX_LEN, &'l A>,
+        OpaqueNodePtr<K, V, PREFIX_LEN>,
+    >
     where
         N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
         K: AsBytes,
@@ -280,12 +285,21 @@ unsafe fn collect_split_point_nodes<K: AsBytes, V, const PREFIX_LEN: usize>(
                 };
 
                 let child_lookup = inner_node.lookup_child(next_key_fragment);
-                let left_children = inner_node.range(..next_key_fragment).collect();
-                // Exclude the child at `next_key_fragment` from both sides, since it lies on the
-                // path and will itself be split
-                let right_children = inner_node
-                    .range((Bound::Excluded(next_key_fragment), Bound::Unbounded))
-                    .collect();
+                let left_children = {
+                    let it = inner_node.range(..next_key_fragment);
+                    let mut v = Vec::with_capacity_in(it.size_hint().0, alloc);
+                    v.extend(it);
+                    v
+                };
+                let right_children = {
+                    // Exclude the child at `next_key_fragment` from both sides, since it lies on
+                    // the path and will itself be split
+                    let it =
+                        inner_node.range((Bound::Excluded(next_key_fragment), Bound::Unbounded));
+                    let mut v = Vec::with_capacity_in(it.size_hint().0, alloc);
+                    v.extend(it);
+                    v
+                };
 
                 let pos = InnerNodeKeyPosition {
                     depth_at_prefix_start,
@@ -329,7 +343,7 @@ unsafe fn collect_split_point_nodes<K: AsBytes, V, const PREFIX_LEN: usize>(
     }
 
     let mut current_node = root;
-    let mut path = Vec::new();
+    let mut path = Vec::new_in(alloc);
     let mut current_depth = 0;
 
     loop {
@@ -340,7 +354,13 @@ unsafe fn collect_split_point_nodes<K: AsBytes, V, const PREFIX_LEN: usize>(
                 // covered by the safety requirements of this function. `current_depth` starts at
                 // 0, and each previous visit kept it `<= key_bytes.len()`.
                 unsafe {
-                    visit_inner_node(inner_node_ptr, key_bytes, &mut path, &mut current_depth)
+                    visit_inner_node(
+                        inner_node_ptr,
+                        key_bytes,
+                        &mut path,
+                        &mut current_depth,
+                        alloc,
+                    )
                 }
             },
             LeafNode(leaf_ptr) => {
@@ -370,15 +390,17 @@ unsafe fn collect_split_point_nodes<K: AsBytes, V, const PREFIX_LEN: usize>(
 }
 
 /// The result of [`collect_split_point_nodes`].
-struct CollectSplitPointResult<K, V, const PREFIX_LEN: usize> {
+struct CollectSplitPointResult<K, V, const PREFIX_LEN: usize, A: Allocator> {
     /// The inner nodes that the split key passed through, starting from the root. Each of these
     /// has a child on the path.
-    path: Vec<InnerNodePathElem<K, V, PREFIX_LEN>>,
+    path: Vec<InnerNodePathElem<K, V, PREFIX_LEN, A>, A>,
     /// The node where the search for the split key stopped
-    terminal: CollectSplitPointTerminal<K, V, PREFIX_LEN>,
+    terminal: CollectSplitPointTerminal<K, V, PREFIX_LEN, A>,
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for CollectSplitPointResult<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize, A: Allocator> fmt::Debug
+    for CollectSplitPointResult<K, V, PREFIX_LEN, A>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CollectSplitPointResult")
             .field("path", &self.path)
@@ -388,7 +410,7 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for CollectSplitPointResult<K, V,
 }
 
 /// The node where the search for the split key stopped, and how it relates to the split key.
-enum CollectSplitPointTerminal<K, V, const PREFIX_LEN: usize> {
+enum CollectSplitPointTerminal<K, V, const PREFIX_LEN: usize, A: Allocator> {
     /// The search reached a leaf
     Leaf {
         leaf_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
@@ -407,10 +429,12 @@ enum CollectSplitPointTerminal<K, V, const PREFIX_LEN: usize> {
         ordering_to_split_key: Ordering,
     },
     /// The prefix of an inner node matched, but the child lookup for the next key byte failed
-    InnerNodeMissingChild(InnerNodePathElem<K, V, PREFIX_LEN>),
+    InnerNodeMissingChild(InnerNodePathElem<K, V, PREFIX_LEN, A>),
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for CollectSplitPointTerminal<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize, A: Allocator> fmt::Debug
+    for CollectSplitPointTerminal<K, V, PREFIX_LEN, A>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Leaf {
@@ -444,8 +468,8 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for CollectSplitPointTerminal<K, 
 /// # Safety
 ///  - This function cannot be called concurrently with any mutating operation on the tree that
 ///    `collect_split` was collected from.
-unsafe fn find_split_boundary<K, V, const PREFIX_LEN: usize>(
-    collect_split: &CollectSplitPointResult<K, V, PREFIX_LEN>,
+unsafe fn find_split_boundary<K, V, const PREFIX_LEN: usize, A: Allocator>(
+    collect_split: &CollectSplitPointResult<K, V, PREFIX_LEN, A>,
 ) -> SplitLeafNodes<K, V, PREFIX_LEN> {
     enum Boundary<K, V, const PREFIX_LEN: usize> {
         Leaf(NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>),
@@ -556,12 +580,12 @@ type SplitLeafNodes<K, V, const PREFIX_LEN: usize> = (
 ///
 /// After this function returns, the inner node of `elem` must not be used except through the
 /// returned pointers, since it was either reused for one side or deallocated.
-unsafe fn split_ancestor<K: AsBytes, V, const PREFIX_LEN: usize>(
+unsafe fn split_ancestor<K: AsBytes, V, const PREFIX_LEN: usize, A: Allocator>(
     key_bytes: &[u8],
     left_child: Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
     right_child: Option<OpaqueNodePtr<K, V, PREFIX_LEN>>,
-    mut elem: InnerNodePathElem<K, V, PREFIX_LEN>,
-    alloc: &impl Allocator,
+    mut elem: InnerNodePathElem<K, V, PREFIX_LEN, A>,
+    alloc: A,
 ) -> SplitNodes<K, V, PREFIX_LEN> {
     let path_key_fragment = elem.pos.next_key_fragment;
     if let Some(left_child) = left_child {
@@ -622,18 +646,20 @@ type SplitNodes<K, V, const PREFIX_LEN: usize> = (
 ///    `pos.depth_at_prefix_start + pos.prefix_length < key_bytes.len()`. The full prefix of `node`
 ///    equals `key_bytes[pos.depth_at_prefix_start..][..pos.prefix_length]`.
 ///  - `node` is live and has not been modified since the element was collected.
-struct InnerNodePathElem<K, V, const PREFIX_LEN: usize> {
+struct InnerNodePathElem<K, V, const PREFIX_LEN: usize, A: Allocator> {
     /// Pointer to the inner node
     inner_node_ptr: ConcreteInnerNodePtr<K, V, PREFIX_LEN>,
     /// The children with a key byte less than `pos.next_key_fragment`, in order
-    left_children: Vec<ChildEdge<K, V, PREFIX_LEN>>,
+    left_children: Vec<ChildEdge<K, V, PREFIX_LEN>, A>,
     /// The children with a key byte greater than `pos.next_key_fragment`, in order
-    right_children: Vec<ChildEdge<K, V, PREFIX_LEN>>,
+    right_children: Vec<ChildEdge<K, V, PREFIX_LEN>, A>,
     /// The position of the inner node relative to the split key
     pos: InnerNodeKeyPosition,
 }
 
-impl<K, V, const PREFIX_LEN: usize> fmt::Debug for InnerNodePathElem<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize, A: Allocator> fmt::Debug
+    for InnerNodePathElem<K, V, PREFIX_LEN, A>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InnerNodePathElem")
             .field("inner_node_ptr", &self.inner_node_ptr)
@@ -644,7 +670,7 @@ impl<K, V, const PREFIX_LEN: usize> fmt::Debug for InnerNodePathElem<K, V, PREFI
     }
 }
 
-impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
+impl<K, V, const PREFIX_LEN: usize, A: Allocator> InnerNodePathElem<K, V, PREFIX_LEN, A> {
     /// Split the inner node into a left side made from `left_children` and a right side made from
     /// `right_children`.
     ///
@@ -679,15 +705,15 @@ impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
         self,
         key_bytes: &[u8],
         stale_path_slot: Option<u8>,
-        alloc: &impl Allocator,
+        alloc: A,
     ) -> InnerNodeSplit<K, V, PREFIX_LEN> {
         /// Allocate the new inner node at the smallest size that will fit the given list of
         /// children, then insert those children.
-        fn allocate_node_for_children<K, V, const PREFIX_LEN: usize>(
+        fn allocate_node_for_children<K, V, const PREFIX_LEN: usize, A: Allocator>(
             key_bytes: &[u8],
-            children: &Vec<ChildEdge<K, V, PREFIX_LEN>>,
+            children: &Vec<ChildEdge<K, V, PREFIX_LEN>, A>,
             pos: &InnerNodeKeyPosition,
-            alloc: &impl Allocator,
+            alloc: &A,
         ) -> ConcreteInnerNodePtr<K, V, PREFIX_LEN> {
             let [(first_byte, first_child), (second_byte, second_child), ..] = children.as_slice()
             else {
@@ -752,15 +778,15 @@ impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
         ///  - Every node in `keep` must be live. The only node allowed to point to it is the inner
         ///    node, through its own slots or the stale path slot.
         #[expect(clippy::too_many_arguments)]
-        unsafe fn split_side<K, V, const PREFIX_LEN: usize, N>(
+        unsafe fn split_side<K, V, const PREFIX_LEN: usize, N, A: Allocator>(
             inner_node_ptr: NodePtr<PREFIX_LEN, N>,
             key_bytes: &[u8],
-            keep: &Vec<ChildEdge<K, V, PREFIX_LEN>>,
+            keep: &Vec<ChildEdge<K, V, PREFIX_LEN>, A>,
             discard: &[ChildEdge<K, V, PREFIX_LEN>],
             stale_path_slot: Option<u8>,
             pos: &InnerNodeKeyPosition,
             did_consume_parent: &mut bool,
-            alloc: &impl Allocator,
+            alloc: &A,
         ) -> SplitSide<K, V, PREFIX_LEN>
         where
             N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
@@ -833,14 +859,14 @@ impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
         ///  - Same as [`InnerNodePathElem::split`], where `inner_node_ptr`, `left_children`,
         ///    `right_children`, and `pos` are the fields of the [`InnerNodePathElem`], and
         ///    `inner_node_ptr` points to an inner node of type `N`.
-        unsafe fn split_inner_node<K, V, const PREFIX_LEN: usize, N>(
+        unsafe fn split_inner_node<K, V, const PREFIX_LEN: usize, N, A: Allocator>(
             inner_node_ptr: NodePtr<PREFIX_LEN, N>,
             key_bytes: &[u8],
-            left_children: Vec<ChildEdge<K, V, PREFIX_LEN>>,
-            right_children: Vec<ChildEdge<K, V, PREFIX_LEN>>,
+            left_children: Vec<ChildEdge<K, V, PREFIX_LEN>, A>,
+            right_children: Vec<ChildEdge<K, V, PREFIX_LEN>, A>,
             stale_path_slot: Option<u8>,
             pos: InnerNodeKeyPosition,
-            alloc: &impl Allocator,
+            alloc: A,
         ) -> InnerNodeSplit<K, V, PREFIX_LEN>
         where
             N: InnerNode<PREFIX_LEN, Key = K, Value = V>,
@@ -860,7 +886,7 @@ impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
                     stale_path_slot,
                     &pos,
                     &mut did_consume_parent,
-                    alloc,
+                    &alloc,
                 )
             };
             // SAFETY: If `did_consume_parent` is still `false`, the left side did not touch the
@@ -878,7 +904,7 @@ impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
                     stale_path_slot,
                     &pos,
                     &mut did_consume_parent,
-                    alloc,
+                    &alloc,
                 )
             };
 
@@ -891,7 +917,7 @@ impl<K, V, const PREFIX_LEN: usize> InnerNodePathElem<K, V, PREFIX_LEN> {
                 // must not use `inner_node_ptr` again, which means it is only deallocated once.
                 // The inner node was allocated with `alloc`, covered by the safety requirements of
                 // this function.
-                let _ = unsafe { NodePtr::deallocate_node_ptr(inner_node_ptr, alloc) };
+                let _ = unsafe { NodePtr::deallocate_node_ptr(inner_node_ptr, &alloc) };
             }
 
             InnerNodeSplit { left, right, pos }

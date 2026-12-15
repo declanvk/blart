@@ -129,7 +129,7 @@ fn test_edit_dist_mutations() {
 #[test]
 fn test_stack_arena_pop() {
     let row_width = 5;
-    let mut arena = StackArena::new(row_width);
+    let mut arena = StackArena::new(row_width, Global);
 
     // Get a pointer to the first pushed row.
     let slice1_ptr = arena.push().as_mut_ptr();

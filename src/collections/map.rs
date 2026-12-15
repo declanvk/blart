@@ -2069,6 +2069,8 @@ where
     }
 }
 
+// TODO: At some point we could convert this to `From<Vec<(K, V), A>> for TreeMap<K, V, PREFIX_LEN,
+// A> where A: AllocatorClone`, once `AllocatorClone` is stabilized.
 impl<K, V, const PREFIX_LEN: usize> From<Vec<(K, V)>> for TreeMap<K, V, PREFIX_LEN>
 where
     K: NoPrefixesBytes,

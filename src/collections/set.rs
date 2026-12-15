@@ -1,7 +1,7 @@
 //! Module containing the implementation of the [`TreeSet`] and associated
 //! iterators.
 
-use alloc::alloc::Global;
+use alloc::{alloc::Global, vec::Vec};
 use core::{
     alloc::Allocator,
     borrow::Borrow,
@@ -786,11 +786,13 @@ where
     }
 }
 
-impl<K, const PREFIX_LEN: usize> From<alloc::vec::Vec<K>> for TreeSet<K, PREFIX_LEN>
+// TODO: At some point we could convert this to `From<Vec<K, A>> for TreeSet<K, PREFIX_LEN,
+// A> where A: AllocatorClone`, once `AllocatorClone` is stabilized.
+impl<K, const PREFIX_LEN: usize> From<Vec<K>> for TreeSet<K, PREFIX_LEN>
 where
     K: NoPrefixesBytes,
 {
-    fn from(vec: alloc::vec::Vec<K>) -> Self {
+    fn from(vec: Vec<K>) -> Self {
         let mut set = TreeSet::with_prefix_len();
         for value in vec {
             let _ = set.insert(value);
