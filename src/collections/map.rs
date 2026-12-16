@@ -722,12 +722,14 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
         //  - This call is safe because we have a mutable reference on the tree, so no other
         //    operation can be concurrent with this one.
         //  - The same allocator is used for all inserts and deletes
-        let insert_result =
+        let mut insert_result =
             unsafe { insert_point.apply(key, LinkedLeafValue::new(value), &self.alloc) };
 
         // SAFETY: We have a mutable reference to the tree, and `insert_result` was just returned
         // by an insert on this tree. A plain insert point never replaces a subtree.
-        unsafe { self.apply_insert_result(insert_result, None) }
+        unsafe { self.apply_insert_result(&mut insert_result, None) };
+
+        insert_result
     }
 
     fn apply_prefix_insert_point(
@@ -764,7 +766,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
         //  - This call is safe because we have a mutable reference on the tree, so no other
         //    operation can be concurrent with this one.
         //  - The same allocator is used for all inserts and deletes
-        let insert_result =
+        let mut insert_result =
             unsafe { insert_point.apply(key, LinkedLeafValue::new(value), &self.alloc) };
 
         if let Some((state, num_entries)) = detached_state {
@@ -775,7 +777,9 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
         // SAFETY: We have a mutable reference to the tree, and `insert_result` was just returned
         // by an insert on this tree. The neighbours were found for the overwritten node, right
         // before the insert.
-        unsafe { self.apply_insert_result(insert_result, overwritten_subtree_neighbours) }
+        unsafe { self.apply_insert_result(&mut insert_result, overwritten_subtree_neighbours) };
+
+        insert_result
     }
 
     /// Update the leaf linked list and the other tree state after an insert.
@@ -784,20 +788,18 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
     ///  - `insert_result` must be the result of the most recent insert into this tree.
     ///  - If the insert replaced a subtree, `overwritten_subtree_neighbours` must be the neighbours
     ///    of that subtree, found right before the insert (see [`link_inserted_leaf`]).
-    unsafe fn apply_insert_result<'a>(
+    #[inline]
+    unsafe fn apply_insert_result(
         &mut self,
-        mut insert_result: InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
+        insert_result: &mut InsertResult<'_, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
         overwritten_subtree_neighbours: Option<SubtreeNeighbours<K, V, PREFIX_LEN>>,
-    ) -> InsertResult<'a, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>
-    where
-        K: AsBytes,
-    {
+    ) {
         // This must happen before the min/max leaf pointers are updated below, since that reads
         // the new leaf's links.
         //
         // SAFETY: We have a mutable reference to the tree, so there is no concurrent access to any
         // of its leaves. The rest is covered by the safety requirements of this function.
-        unsafe { link_inserted_leaf(&mut insert_result, overwritten_subtree_neighbours) };
+        unsafe { link_inserted_leaf(insert_result, overwritten_subtree_neighbours) };
 
         match &mut self.state {
             Some(state) => {
@@ -836,8 +838,6 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
                 self.num_entries = self.num_entries - leaves_removed + 1;
             },
         }
-
-        insert_result
     }
 
     /// Remove the given delete point from the tree, fixing up the other tree
@@ -1898,6 +1898,7 @@ impl<K, V, const PREFIX_LEN: usize> SubtreeNeighbours<K, V, PREFIX_LEN> {
 ///    must be `Some`, and must have been found with [`SubtreeNeighbours::find`] for the overwritten
 ///    node right before the insert.
 ///  - There must be no concurrent access to any leaf of the tree for the duration of this function.
+#[inline]
 pub(crate) unsafe fn link_inserted_leaf<K, V, const PREFIX_LEN: usize>(
     insert_result: &mut InsertResult<'_, K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
     overwritten_subtree_neighbours: Option<SubtreeNeighbours<K, V, PREFIX_LEN>>,
