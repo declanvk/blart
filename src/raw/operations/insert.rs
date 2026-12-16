@@ -66,6 +66,8 @@ impl<K, V, const PREFIX_LEN: usize> LeafPlacement<K, V, PREFIX_LEN> {
 struct NewChildInExistingNode<K, V, const PREFIX_LEN: usize> {
     /// The inner node that the new leaf was written to
     inner_node: OpaqueNodePtr<K, V, PREFIX_LEN>,
+    /// `true` if `inner_node` was newly allocated by the insert
+    is_new_inner_node: bool,
     /// The new leaf
     leaf_node_ptr: NodePtr<PREFIX_LEN, LeafNode<K, V, PREFIX_LEN>>,
     /// The key byte of the new leaf in `inner_node`
@@ -215,6 +217,7 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
     ///  - This function may invalidate existing pointers into the trie when inner nodes are grown.
     ///    Callers must ensure that they delete invalidated pointers, the new pointers are returned
     ///    in [`InsertResult`].
+    #[inline]
     pub unsafe fn apply<'a, A>(
         self,
         key: K,
@@ -280,6 +283,7 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
 
                     NewChildInExistingNode {
                         inner_node: new_inner_node,
+                        is_new_inner_node: true,
                         leaf_node_ptr: new_leaf_ptr,
                         leaf_node_key_byte: new_leaf_key_byte,
                         sibling,
@@ -291,6 +295,7 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
 
                     NewChildInExistingNode {
                         inner_node: inner_node_ptr.to_opaque(),
+                        is_new_inner_node: false,
                         leaf_node_ptr: new_leaf_ptr,
                         leaf_node_key_byte: new_leaf_key_byte,
                         sibling,
@@ -321,6 +326,7 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
 
         let NewChildInExistingNode {
             inner_node: new_inner_node,
+            is_new_inner_node,
             leaf_node_ptr,
             leaf_node_key_byte,
             sibling,
@@ -418,6 +424,7 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
 
                 NewChildInExistingNode {
                     inner_node: NodePtr::allocate_node_ptr(new_n4, alloc).to_opaque(),
+                    is_new_inner_node: true,
                     leaf_node_ptr: new_leaf_pointer,
                     leaf_node_key_byte: key_byte,
                     sibling,
@@ -490,6 +497,7 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
 
                 NewChildInExistingNode {
                     inner_node: NodePtr::allocate_node_ptr(new_n4, alloc).to_opaque(),
+                    is_new_inner_node: true,
                     leaf_node_ptr: new_leaf_node_pointer,
                     leaf_node_key_byte: new_leaf_node_key_byte,
                     sibling,
@@ -530,11 +538,12 @@ impl<K, V, const PREFIX_LEN: usize> InsertPoint<K, V, PREFIX_LEN> {
                 child_key_byte,
                 ..
             } => {
-                // TODO(#14) Change this write back to parent to only happen when a new inner
-                // node is created (MismatchPrefix & SplitLeaf (when it is not an overwrite of
-                // the existing leaf))
-                unsafe {
-                    parent_write_child(parent, child_key_byte, new_inner_node);
+                // If the new leaf was written into the existing inner node, then the parent already
+                // points to it.
+                if is_new_inner_node {
+                    // SAFETY: There is no concurrent read or modification of the trie, covered by
+                    // the safety requirements of this function.
+                    unsafe { parent_write_child(parent, child_key_byte, new_inner_node) };
                 }
 
                 // If there was a parent either:
@@ -919,6 +928,7 @@ unsafe fn verify_insert_descent<K: AsBytes, V, const PREFIX_LEN: usize>(
 ///
 /// # Errors
 ///  - If the given `key` is a prefix of an existing key, this function will return an error.
+#[inline(never)]
 pub unsafe fn search_for_insert_point<K, V, const PREFIX_LEN: usize>(
     root: OpaqueNodePtr<K, V, PREFIX_LEN>,
     key_bytes: &[u8],
