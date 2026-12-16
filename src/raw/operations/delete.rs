@@ -240,6 +240,7 @@ impl<K, V, const PREFIX_LEN: usize> DeletePoint<K, V, PREFIX_LEN> {
     ///  - This function may invalidate existing pointers into the trie when leaves are deleted and
     ///    when inner nodes are deleted or shrunk. Callers must ensure that they delete invalidated
     ///    pointers, the new pointers are returned in [`DeleteResult`].
+    #[inline]
     pub unsafe fn apply<A: Allocator>(
         self,
         root: OpaqueNodePtr<K, V, PREFIX_LEN>,

@@ -853,6 +853,7 @@ impl<K, V, const PREFIX_LEN: usize, A: Allocator> TreeMap<K, V, PREFIX_LEN, A> {
     ///
     /// Callers must ensure that they delete invalidated pointers, the new
     /// pointers are returned in [`DeleteResult`].
+    #[inline]
     unsafe fn apply_delete_point(
         &mut self,
         delete_point: DeletePoint<K, LinkedLeafValue<K, V, PREFIX_LEN>, PREFIX_LEN>,
