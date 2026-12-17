@@ -233,6 +233,48 @@ unsafe impl<K, V, const PREFIX_LEN: usize, const SIZE: usize> InnerNodeCommon<K,
         }
     }
 
+    unsafe fn dealloc_prepare(&mut self) {
+        // Nothing to do since all the child pointers are already at the front of the array.
+    }
+
+    unsafe fn write_backup_slot(&mut self, node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>) {
+        const { assert!(SIZE > 0, "SIZE must be greater than 0") };
+
+        // PANIC SAFETY: const assert above means that the `child_pointers` array has non-zero
+        // length and a last element
+        //
+        // Also, we know that the last slot should be unoccupied because (by caller requirement)
+        // `pop_child` has been called, meaning there is a maximum of `SIZE - 1` children present in
+        // the array, and the last slot must be empty.
+        *self.child_pointers.last_mut().unwrap() = MaybeUninit::new(node_ptr);
+    }
+
+    unsafe fn read_backup_slot(&self) -> OpaqueNodePtr<K, V, PREFIX_LEN> {
+        const { assert!(SIZE > 0, "SIZE must be greater than 0") };
+
+        // PANIC SAFETY: const assert above means that the `child_pointers` array has non-zero
+        // length and a last element
+        //
+        // SAFETY: because we've previously called `write_backup_slot` (caller requirement), this
+        // slot must be initialized data
+        unsafe { MaybeUninit::assume_init(*self.child_pointers.last().unwrap()) }
+    }
+
+    unsafe fn pop_child(&mut self) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+        const { assert!(SIZE > 0, "SIZE must be greater than 0") };
+
+        let i = self.header.num_children().checked_sub(1)?;
+        self.header.dec_num_children();
+        // PANIC SAFETY: above `checked_sub` call means that `num_children` was greater than zero,
+        // and `num_children` is never greater than the `SIZE`, meaning that the index must be
+        // in-bounds.
+        //
+        // SAFETY: We know this value is initialized because `InnerNodeIndirect` always stores the
+        // initialized child pointers in the first `num_children` elements of the `child_pointers`
+        // array.
+        Some(unsafe { MaybeUninit::assume_init(self.child_pointers[i]) })
+    }
+
     fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
         let restricted_index = self.child_indices[usize::from(key_fragment)]?;
 
@@ -552,9 +594,10 @@ mod tests {
     use crate::raw::{
         LeafNode, NodePtr,
         representation::tests::{
-            FixtureReturn, SiblingKey, inner_node_min_max_test, inner_node_nearest_sibling_test,
-            inner_node_remove_child_test, inner_node_shrink_test, inner_node_write_child_test,
-            nearest_sibling_keys,
+            FixtureReturn, SiblingKey, inner_node_backup_slot_test, inner_node_min_max_test,
+            inner_node_nearest_sibling_test, inner_node_pop_child_test,
+            inner_node_pop_inner_child_test, inner_node_remove_child_test, inner_node_shrink_test,
+            inner_node_write_child_test, nearest_sibling_keys,
         },
     };
 
@@ -582,6 +625,21 @@ mod tests {
     #[test]
     fn remove_child() {
         inner_node_remove_child_test::<16, InnerNode48<Box<[u8]>, (), 16>>(48)
+    }
+
+    #[test]
+    fn pop_child() {
+        inner_node_pop_child_test::<16, InnerNode48<Box<[u8]>, (), 16>>();
+    }
+
+    #[test]
+    fn backup_slot() {
+        inner_node_backup_slot_test::<16, InnerNode48<Box<[u8]>, (), 16>>();
+    }
+
+    #[test]
+    fn pop_inner_child() {
+        inner_node_pop_inner_child_test::<16, InnerNode48<Box<[u8]>, (), 16>>();
     }
 
     #[test]

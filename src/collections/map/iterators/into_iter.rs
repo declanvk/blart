@@ -515,6 +515,70 @@ mod tests {
         check_will_deallocate_unconsumed_iter_values(&drop_counter, tree.into_values());
     }
 
+    /// Check that `into_iter` frees the inner nodes of the tree and keep the leaves.
+    #[test]
+    fn into_iter_inner_nodes_with_mixed_children() {
+        use crate::raw::{InnerNodeType, visitor::TreeStatsCollector};
+
+        for (num_first_bytes, root_type) in [
+            (3, InnerNodeType::Node4),
+            (10, InnerNodeType::Node16),
+            (30, InnerNodeType::Node48),
+            (200, InnerNodeType::Node256),
+        ] {
+            // Alternate between first bytes with a single key, which are leaf children of the
+            // root, and first bytes with between 2 and 5 keys, which are inner node children of the
+            // root.
+            let mut keys = Vec::new();
+            let first_bytes = (0..=u8::MAX)
+                .step_by(256 / num_first_bytes)
+                .take(num_first_bytes);
+            for (idx, first) in first_bytes.enumerate() {
+                let num_keys = if idx.is_multiple_of(2) {
+                    1
+                } else {
+                    2 + idx % 4
+                };
+                for second in 0..num_keys {
+                    keys.push([first, u8::try_from(second).unwrap()]);
+                }
+            }
+
+            for num_taken in [0, 1, keys.len() / 2, keys.len()] {
+                let drop_counter = Arc::new(AtomicUsize::new(0));
+                let tree: TreeMap<DropCounter<[u8; 2]>, usize> = keys
+                    .iter()
+                    .map(|key| DropCounter::new(&drop_counter, *key))
+                    .enumerate()
+                    .map(swap)
+                    .collect();
+
+                let stats = TreeStatsCollector::collect(&tree).unwrap();
+                assert!(stats.inner_node[root_type].count > 0);
+                let num_inner_nodes: usize = [
+                    InnerNodeType::Node4,
+                    InnerNodeType::Node16,
+                    InnerNodeType::Node48,
+                    InnerNodeType::Node256,
+                ]
+                .into_iter()
+                .filter_map(|node_type| stats.inner_node.get(node_type))
+                .map(|node_stats| node_stats.count)
+                .sum();
+                assert!(num_inner_nodes > 1, "root should have inner node children");
+                assert_eq!(drop_counter.load(Ordering::Relaxed), keys.len());
+
+                let taken: Vec<_> = tree.into_iter().take(num_taken).collect();
+                assert_eq!(drop_counter.load(Ordering::Relaxed), num_taken);
+                let taken_keys: Vec<[u8; 2]> = taken.iter().map(|(key, _)| key.1).collect();
+                assert_eq!(taken_keys, keys[..num_taken]);
+
+                drop(taken);
+                assert_eq!(drop_counter.load(Ordering::Relaxed), 0);
+            }
+        }
+    }
+
     #[test]
     fn empty_tree_empty_iterator() {
         let tree: TreeMap<u8, usize> = TreeMap::new();

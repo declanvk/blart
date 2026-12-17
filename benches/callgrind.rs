@@ -2,7 +2,7 @@
 
 use std::{ffi::CStr, hint::black_box, ops::RangeBounds};
 
-use blart::{AsBytes, NoPrefixesBytes, Tree, TreeMap};
+use blart::{AsBytes, NoPrefixesBytes, Tree, TreeMap, map::IntoIter};
 use gungraun::{
     Callgrind, EntryPoint, LibraryBenchmarkConfig, OutputFormat, client_requests::callgrind,
     library_benchmark, library_benchmark_group, main,
@@ -797,6 +797,35 @@ library_benchmark_group!(
 
 // END
 
+// DROP
+
+// This benchmark measures dropping the whole tree: inner node and leaf nodes
+#[library_benchmark]
+#[bench::dictionary(dictionary_tree().clone())]
+#[bench::dense_fixed_length(dense_fixed_length_key_tree().clone())]
+#[bench::sparse_fixed_length(sparse_fixed_length_key_tree().clone())]
+#[bench::with_prefixes(with_prefixes_tree().clone())]
+fn bench_drop<K: AsBytes, V>(tree: TreeMap<K, V>) {
+    measure!(drop(black_box(tree)))
+}
+
+// This benchmark measures dropping only the inner node part of the tree
+#[library_benchmark]
+#[bench::dictionary(dictionary_tree().clone())]
+#[bench::dense_fixed_length(dense_fixed_length_key_tree().clone())]
+#[bench::sparse_fixed_length(sparse_fixed_length_key_tree().clone())]
+#[bench::with_prefixes(with_prefixes_tree().clone())]
+fn bench_into_iter_new<K: AsBytes, V>(tree: TreeMap<K, V>) -> IntoIter<K, V> {
+    measure!(black_box(tree).into_iter())
+}
+
+library_benchmark_group!(
+    name = bench_drop_group;
+    benchmarks = bench_drop, bench_into_iter_new
+);
+
+// END
+
 fn config() -> LibraryBenchmarkConfig {
     let mut output = OutputFormat::default();
     output.truncate_description(Some(0));
@@ -828,5 +857,6 @@ main!(
     bench_insert_group,
     bench_iterator_group,
     bench_modifying_group,
-    bench_tree_group
+    bench_tree_group,
+    bench_drop_group
 );

@@ -3,8 +3,9 @@ use core::simd::{cmp::SimdPartialEq, usizex64};
 use core::{fmt, iter::FusedIterator};
 
 use crate::raw::{
-    ChildEdge, Header, InnerNode, InnerNode48, InnerNodeCommon, InnerNodeIndirect, InnerNodeSorted,
-    Node, NodeType, OpaqueNodePtr, Sibling, representation::assert_valid_range_bounds,
+    ChildEdge, ConcreteInnerNodePtr, Header, InnerNode, InnerNode48, InnerNodeCommon,
+    InnerNodeIndirect, InnerNodeSorted, Node, NodeType, OpaqueNodePtr, Sibling,
+    match_concrete_node_ptr, representation::assert_valid_range_bounds,
 };
 
 /// Inner node that stores up to 256 children, where lookup is performed by
@@ -96,6 +97,91 @@ unsafe impl<K, V, const PREFIX_LEN: usize> InnerNodeCommon<K, V, PREFIX_LEN>
         if existing_pointer.is_none() {
             self.header.inc_num_children();
         }
+    }
+
+    unsafe fn dealloc_prepare(&mut self) {
+        // Instead of compacting the present child pointers to the front of the array, we're just
+        // tracking the the range of children left to process as `0..dealloc_cursor`. Then in
+        // `pop_child` or `pop_inner_child` we can scan downward starting from `dealloc_cursor` and
+        // updating it when we find a hit.
+        //
+        // SAFETY: The caller requirements of `set_dealloc_cursor` are covered by the caller
+        // requirements of `dealloc_prepare`.
+        unsafe {
+            self.header.set_dealloc_cursor(self.child_pointers.len());
+        }
+    }
+
+    unsafe fn write_backup_slot(&mut self, node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>) {
+        // PANIC SAFETY: we know this array has size 256, so there is a `last` element.
+        //
+        // Also, the last slot is free: by caller requirement `pop_child` or `pop_inner_child` has
+        // returned a child, so the dealloc cursor is at most 255. Those functions only read slots
+        // below the cursor, so they never read the last slot again. That slot was either empty, or
+        // held a child which has already been returned or discarded.
+        *self.child_pointers.last_mut().unwrap() = Some(node_ptr);
+    }
+
+    unsafe fn read_backup_slot(&self) -> OpaqueNodePtr<K, V, PREFIX_LEN> {
+        // PANIC SAFETY:
+        //  1. we know this array has size 256, so there is a `last` element
+        //  2. caller requirements mean that `write_backup_slot`, `dealloc_prepare`, and `pop_child`
+        //     (or `pop_inner_child`) have all been called before this function. That means that
+        //     there is an occupied slot at the end, and that it was written by `write_backup_slot`.
+        self.child_pointers.last().unwrap().unwrap()
+    }
+
+    unsafe fn pop_child(&mut self) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
+        self.header.num_children().checked_sub(1)?;
+        self.header.dec_num_children();
+
+        // SAFETY: `set_dealloc_cursor` was already called in `dealloc_prepare`
+        let mut cursor = unsafe { self.header.dealloc_cursor() };
+        loop {
+            // PANIC SAFETY: `num_children` was greater than zero, and all children that have not
+            // been popped are in the slots `[0, cursor)` (see `dealloc_prepare`). So there is an
+            // occupied slot below `cursor` and this loop finds it before `cursor` reaches 0.
+            cursor -= 1;
+            if let Some(child) = self.child_pointers[cursor] {
+                // SAFETY: The caller requirements of `set_dealloc_cursor` are covered by the caller
+                // requirements of `dealloc_prepare`, which must have already been called.
+                unsafe { self.header.set_dealloc_cursor(cursor) };
+                return Some(child);
+            }
+        }
+    }
+
+    #[inline]
+    unsafe fn pop_inner_child(&mut self) -> Option<ConcreteInnerNodePtr<K, V, PREFIX_LEN>> {
+        // The default implementation of this function is a `loop` wrapped around `pop_child` which
+        // filters out leaf node children. This override combines the logic so that we skip the leaf
+        // node children as we iterate through the child list.
+
+        // SAFETY: `set_dealloc_cursor` was already called in `dealloc_prepare`
+        let mut cursor = unsafe { self.header.dealloc_cursor() };
+        while cursor > 0 {
+            cursor -= 1;
+            if let Some(child) = self.child_pointers[cursor] {
+                match_concrete_node_ptr!(match (child.to_node_ptr()) {
+                    InnerNode(inner_node_ptr) => {
+                        // SAFETY: The caller requirements of `set_dealloc_cursor` are covered by
+                        // the caller requirements of `dealloc_prepare`, which must have already
+                        // been called.
+                        unsafe {
+                            self.header.set_dealloc_cursor(cursor);
+                        }
+                        return Some(inner_node_ptr.into());
+                    },
+                    LeafNode(_leaf_node_ptr) => {},
+                });
+            }
+        }
+        // SAFETY: The caller requirements of `set_dealloc_cursor` are covered by the caller
+        // requirements of `dealloc_prepare`, which must have already been called.
+        unsafe {
+            self.header.set_dealloc_cursor(0);
+        }
+        None
     }
 
     fn remove_child(&mut self, key_fragment: u8) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>> {
@@ -294,9 +380,10 @@ mod tests {
     use crate::raw::{
         LeafNode, NodePtr,
         representation::tests::{
-            FixtureReturn, SiblingKey, inner_node_min_max_test, inner_node_nearest_sibling_test,
-            inner_node_remove_child_test, inner_node_shrink_test, inner_node_write_child_test,
-            nearest_sibling_keys,
+            FixtureReturn, SiblingKey, inner_node_backup_slot_test, inner_node_min_max_test,
+            inner_node_nearest_sibling_test, inner_node_pop_child_test,
+            inner_node_pop_inner_child_test, inner_node_remove_child_test, inner_node_shrink_test,
+            inner_node_write_child_test, nearest_sibling_keys,
         },
     };
 
@@ -328,6 +415,21 @@ mod tests {
     #[test]
     fn remove_child() {
         inner_node_remove_child_test::<16, InnerNodeDirect<Box<[u8]>, (), 16>>(256)
+    }
+
+    #[test]
+    fn pop_child() {
+        inner_node_pop_child_test::<16, InnerNodeDirect<Box<[u8]>, (), 16>>();
+    }
+
+    #[test]
+    fn backup_slot() {
+        inner_node_backup_slot_test::<16, InnerNodeDirect<Box<[u8]>, (), 16>>();
+    }
+
+    #[test]
+    fn pop_inner_child() {
+        inner_node_pop_inner_child_test::<16, InnerNodeDirect<Box<[u8]>, (), 16>>();
     }
 
     #[test]
