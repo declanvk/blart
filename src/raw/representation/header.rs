@@ -141,6 +141,33 @@ impl<const PREFIX_LEN: usize> Header<PREFIX_LEN> {
         self.num_children = 0;
     }
 
+    /// Repurpose the prefix length field to hold the deallocation cursor value.
+    ///
+    /// The cursor is used during the deallocation process to track progress through the list of
+    /// child pointers, to know which ones have been visited/deallocated and which ones have not.
+    ///
+    /// # Safety
+    ///
+    /// This function clobbers the actual `prefix_len`, so inner node associated with this header
+    /// must not be used for normal operations after this call. See
+    /// [`InnerNodeCommon::dealloc_prepare`][crate::raw::InnerNodeCommon::dealloc_prepare] for the
+    /// list of functions which may be called.
+    #[inline]
+    pub(crate) unsafe fn set_dealloc_cursor(&mut self, cursor: usize) {
+        debug_assert!(cursor <= 256);
+        self.prefix_len = cursor as u32;
+    }
+
+    /// Read the deallocation cursor, see [`Self::set_dealloc_cursor`].
+    ///
+    /// # Safety
+    ///
+    /// [`Self::set_dealloc_cursor`] must have been called at least once.
+    #[inline]
+    pub(crate) unsafe fn dealloc_cursor(&self) -> usize {
+        self.prefix_len as usize
+    }
+
     /// Remove the `len` length starting portion of this header's prefix and
     /// refill the prefix value with contents from the given leaf.
     ///

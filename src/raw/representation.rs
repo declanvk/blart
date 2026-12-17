@@ -309,6 +309,88 @@ pub unsafe trait InnerNodeCommon<K, V, const PREFIX_LEN: usize>: Sized {
     ///  - Panics when the node is full.
     fn write_child(&mut self, key_fragment: u8, child_pointer: OpaqueNodePtr<K, V, PREFIX_LEN>);
 
+    /// Prepare this inner node to be deallocated.
+    ///
+    /// The preparation is different per node type, but is mainly a requirement for calling
+    /// [`Self::pop_child`] or [`Self::pop_inner_child`] and then later calling
+    /// [`Self::write_backup_slot`].
+    ///
+    /// # Safety
+    ///
+    ///  - This inner node can't be used for normal operation after this point, the only functions
+    ///    that can be called are `write_backup_slot`, `read_backup_slot`, `pop_child`,
+    ///    `pop_inner_child`, and `NodePtr::deallocate_node_ptr`.
+    ///  - This function cannot be called more than once per inner node.
+    unsafe fn dealloc_prepare(&mut self);
+
+    /// Store the given node pointer in an unused child slot.
+    ///
+    /// The backup slot is used to store a pointer to the parent inner node in cases where we need
+    /// to traverse the tree without a DFS stack. The reason we need to call `dealloc_prepare` +
+    /// `pop_child` and the node can't be full is so that there is an open slot in a predictable
+    /// location in the inner node storage.
+    ///
+    /// # Safety
+    ///
+    ///  - This inner node can't be full, there must be a prior call to [`Self::pop_child`] or
+    ///    [`Self::pop_inner_child`] that returned a child.
+    unsafe fn write_backup_slot(&mut self, node_ptr: OpaqueNodePtr<K, V, PREFIX_LEN>);
+
+    /// Read out the pointer from the backup slot.
+    ///
+    /// See [`Self::write_backup_slot`] for more details.
+    ///
+    /// # Safety
+    ///
+    ///  - This function must only be called after a call to [`Self::write_backup_slot`], otherwise
+    ///    we'll read uninit data or panic.
+    unsafe fn read_backup_slot(&self) -> OpaqueNodePtr<K, V, PREFIX_LEN>;
+
+    /// Remove an arbitrary child node.
+    ///
+    /// This function is used during deallocation and will remove an arbitrary child node from this
+    /// inner node. There is no guaranteed order to the removal. The caller is responsible for
+    /// deallocating the child node.
+    ///
+    /// If the function returns `None`, then this inner node is empty.
+    ///
+    /// # Safety
+    ///
+    ///  - Before this function is called, the caller must have called [`Self::dealloc_prepare`] on
+    ///    this inner node.
+    ///  - This function must not be called after [`Self::pop_inner_child`] was called on this inner
+    ///    node.
+    unsafe fn pop_child(&mut self) -> Option<OpaqueNodePtr<K, V, PREFIX_LEN>>;
+
+    /// Remove an arbitrary child node that is an inner node, discarding any leaf children that are
+    /// found before it.
+    ///
+    /// This function is used in place of [`Self::pop_child`] when only the inner nodes of a tree
+    /// are being deallocated. The discarded leaf children are not deallocated. There is no
+    /// guaranteed order to the removal. The caller is responsible for deallocating the returned
+    /// child node.
+    ///
+    /// If the function returns `None`, then there are no more inner node children. The number of
+    /// children in the header is unspecified after calling this function.
+    ///
+    /// # Safety
+    ///
+    ///  - Before this function is called, the caller must have called [`Self::dealloc_prepare`] on
+    ///    this inner node.
+    #[inline]
+    unsafe fn pop_inner_child(&mut self) -> Option<ConcreteInnerNodePtr<K, V, PREFIX_LEN>> {
+        loop {
+            // SAFETY: Caller requirement covers the prior call to `dealloc_prepare`. This default
+            // implementation only removes children using `pop_child`, so calling it again after a
+            // previous `pop_inner_child` is the same as calling `pop_child` repeatedly.
+            let child = unsafe { self.pop_child() }?;
+            match_concrete_node_ptr!(match (child.to_node_ptr()) {
+                InnerNode(inner_node_ptr) => return Some(inner_node_ptr.into()),
+                LeafNode(_leaf_node_ptr) => {},
+            });
+        }
+    }
+
     /// Attempt to remove a child pointer at the key fragment from this inner
     /// node.
     ///
@@ -1041,6 +1123,199 @@ mod tests {
         }
 
         assert!(!node.is_full());
+    }
+
+    /// Run `check` on different cases of inner nodes of type `N`.
+    ///
+    /// Every third child of the node is an inner node and the rest are leaves.
+    /// `dealloc_prepare` is called prior to handing the node to `check`, along
+    /// with the inner node children and then the leaf children that the node had.
+    fn for_each_dealloc_prepared_node<const PREFIX_LEN: usize, N>(
+        check: impl Fn(
+            N,
+            Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>>,
+            Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>>,
+        ),
+    ) where
+        N: InnerNode<PREFIX_LEN, Key = Box<[u8]>, Value = ()>,
+    {
+        let capacity = *N::TYPE.capacity_range().end();
+        let full: Vec<u8> = (0..=u8::MAX).take(capacity).collect();
+        let full_highest_keys: Vec<u8> = (0..=u8::MAX).rev().take(capacity).collect();
+        let half_full_spread_out: Vec<u8> = (0..=u8::MAX)
+            .step_by(256 / (capacity / 2))
+            .take(capacity / 2)
+            .collect();
+        let every_third: Vec<u8> = full.iter().copied().step_by(3).collect();
+
+        // Each case is the keys to insert, then the keys to remove
+        let cases: [(&[u8], &[u8]); 6] = [
+            (&full, &[]),
+            (&full_highest_keys, &[]),
+            (&half_full_spread_out, &[]),
+            (&[0, 1], &[]),
+            (&[255, 100], &[]),
+            (&full, &every_third),
+        ];
+
+        for (inserted_keys, removed_keys) in cases {
+            let mut leaves: Vec<LeafNode<Box<[u8]>, (), PREFIX_LEN>> = inserted_keys
+                .iter()
+                .map(|_| LeafNode::new(vec![].into(), ()))
+                .collect();
+
+            // These are never dereferenced through the node, they only need to be inner node
+            // pointers.
+            let mut inner_children: Vec<InnerNode4<Box<[u8]>, (), PREFIX_LEN>> = inserted_keys
+                .iter()
+                .map(|_| {
+                    let leaf = NodePtr::from(&mut leaves[0]).to_opaque();
+                    InnerNode4::from_two_children(&[], 0, (0, leaf), (1, leaf))
+                })
+                .collect();
+
+            // The leaves and inner children will be cleaned up by drop at the end of this loop
+            // block, so the node is only valid until that point.
+            let mut children: Vec<ChildEdge<Box<[u8]>, (), PREFIX_LEN>> = inserted_keys
+                .iter()
+                .copied()
+                .zip(leaves.iter_mut().zip(inner_children.iter_mut()))
+                .enumerate()
+                .map(|(idx, (key, (leaf, inner)))| {
+                    if idx % 3 == 2 {
+                        (key, NodePtr::from(inner).to_opaque())
+                    } else {
+                        (key, NodePtr::from(leaf).to_opaque())
+                    }
+                })
+                .collect();
+
+            let mut node = N::from_two_children(&[], 0, children[0], children[1]);
+            for (key, child) in &children[2..] {
+                node.write_child(*key, *child);
+            }
+
+            for key in removed_keys {
+                assert!(node.remove_child(*key).is_some());
+            }
+            children.retain(|(key, _)| !removed_keys.contains(key));
+
+            // SAFETY: This is called once, and `check` only uses the node for deallocation
+            unsafe { node.dealloc_prepare() };
+
+            let (leaf_children, inner_children) = children
+                .into_iter()
+                .map(|(_, child)| child)
+                .partition(|child| child.is::<LeafNode<Box<[u8]>, (), PREFIX_LEN>>());
+            check(node, inner_children, leaf_children);
+        }
+    }
+
+    fn take_remaining_child<const PREFIX_LEN: usize>(
+        remaining: &mut Vec<OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>>,
+        child: OpaqueNodePtr<Box<[u8]>, (), PREFIX_LEN>,
+    ) {
+        let idx = remaining
+            .iter()
+            .position(|other| *other == child)
+            .expect("popped pointer should be a child that was not popped before");
+        remaining.swap_remove(idx);
+    }
+
+    /// For the given inner node type (specified by `N`), check that `pop_child` returns every child
+    /// node pointer exactly once, then returns `None`.
+    pub(crate) fn inner_node_pop_child_test<const PREFIX_LEN: usize, N>()
+    where
+        N: InnerNode<PREFIX_LEN, Key = Box<[u8]>, Value = ()>,
+    {
+        for_each_dealloc_prepared_node::<PREFIX_LEN, N>(|mut node, inner, leaves| {
+            let mut remaining = [inner, leaves].concat();
+            // SAFETY: `dealloc_prepare` was already called on this node
+            while let Some(child) = unsafe { node.pop_child() } {
+                take_remaining_child(&mut remaining, child);
+                assert_eq!(node.header().num_children(), remaining.len());
+            }
+
+            assert!(remaining.is_empty(), "not all children were popped");
+            // SAFETY: Same as above
+            assert_eq!(unsafe { node.pop_child() }, None);
+            // check that the `None` is persistent
+            // SAFETY: Same as above
+            assert_eq!(unsafe { node.pop_child() }, None);
+        });
+    }
+
+    /// For the given inner node type (specified by `N`), check that the backup slot keeps its value
+    /// across different scenarios of mutations (or not).
+    pub(crate) fn inner_node_backup_slot_test<const PREFIX_LEN: usize, N>()
+    where
+        N: InnerNode<PREFIX_LEN, Key = Box<[u8]>, Value = ()>,
+    {
+        // The node never dereferences the backup pointer, so leaves can be used as "parent nodes"
+        let mut parent_a = LeafNode::new(vec![].into(), ());
+        let mut parent_b = LeafNode::new(vec![].into(), ());
+        let parent_a = NodePtr::from(&mut parent_a).to_opaque();
+        let parent_b = NodePtr::from(&mut parent_b).to_opaque();
+
+        for_each_dealloc_prepared_node::<PREFIX_LEN, N>(|mut node, inner, leaves| {
+            let mut remaining = [inner, leaves].concat();
+            // SAFETY: `dealloc_prepare` was already called on this node
+            let child = unsafe { node.pop_child() }.unwrap();
+            take_remaining_child(&mut remaining, child);
+
+            // SAFETY: A child was popped, so the node is not full
+            unsafe { node.write_backup_slot(parent_a) };
+            // SAFETY: The backup slot was written above
+            assert_eq!(unsafe { node.read_backup_slot() }, parent_a);
+
+            // SAFETY: `dealloc_prepare` was already called on this node
+            while let Some(child) = unsafe { node.pop_child() } {
+                take_remaining_child(&mut remaining, child);
+                // SAFETY: The backup slot was written above
+                assert_eq!(unsafe { node.read_backup_slot() }, parent_a);
+            }
+            assert!(remaining.is_empty(), "not all children were popped");
+
+            // The slot can be written again, and the last write wins
+            // SAFETY: The node is empty
+            unsafe { node.write_backup_slot(parent_b) };
+            // SAFETY: The backup slot was written above
+            assert_eq!(unsafe { node.read_backup_slot() }, parent_b);
+        });
+    }
+
+    /// For the given inner node type (specified by `N`), check that `pop_inner_child` returns every
+    /// inner node child exactly once and no leaf children, then returns `None`.
+    pub(crate) fn inner_node_pop_inner_child_test<const PREFIX_LEN: usize, N>()
+    where
+        N: InnerNode<PREFIX_LEN, Key = Box<[u8]>, Value = ()>,
+    {
+        // The node never dereferences the backup pointer, so a leaf can be used as "parent node"
+        let mut parent = LeafNode::new(vec![].into(), ());
+        let parent = NodePtr::from(&mut parent).to_opaque();
+
+        for_each_dealloc_prepared_node::<PREFIX_LEN, N>(
+            |mut node, mut remaining_inner, _leaves| {
+                // SAFETY: `dealloc_prepare` was already called on this node
+                while let Some(child) = unsafe { node.pop_inner_child() } {
+                    // This panics for leaf children, since they are not in `remaining_inner`
+                    take_remaining_child(&mut remaining_inner, child.to_opaque());
+
+                    // SAFETY: A child was popped, so the node is not full
+                    unsafe { node.write_backup_slot(parent) };
+                    // SAFETY: The backup slot was written above
+                    assert_eq!(unsafe { node.read_backup_slot() }, parent);
+                }
+
+                assert!(
+                    remaining_inner.is_empty(),
+                    "not all inner children were popped"
+                );
+                // check that the `None` is persistent
+                // SAFETY: Same as above
+                assert!(unsafe { node.pop_inner_child() }.is_none());
+            },
+        );
     }
 
     pub(crate) fn inner_node_shrink_test<const PREFIX_LEN: usize, N>(num_children: usize)
